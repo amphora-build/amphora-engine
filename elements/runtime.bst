@@ -20,6 +20,8 @@ depends:
   type: build
 - filename: mesa/turnip.bst
   type: build
+- filename: fonts/liberation.bst
+  type: build
 - filename: libs/freetype.bst
   type: build
   config:
@@ -40,10 +42,11 @@ environment:
   DXVK_ROOT: /opt/dxvk
   VKD3D_ROOT: /opt/vkd3d-proton
   TURNIP_ROOT: /opt/turnip
+  FONTS_ROOT: /opt/fonts
   OUTPUT_DIR: "%{install-root}/artifacts"
   # Must match the git source ref of wine/wine.bst (BuildStream strips .git,
   # so the build cannot ask). ci/lint/check-pins.py enforces it.
-  WINE_COMMIT: 5f55868172d9b321b5ca39845b63fcf7ffe06013
+  WINE_COMMIT: 931eb958d916805ad8c1825b7dbb1f20db29fb8b
   WINE_UPSTREAM_TAG: experimental-11.0-20261027b
 
 config:
