@@ -2,8 +2,9 @@
 # GitHub Release named after the archive
 # (amphora-wine-<version>-<commit12>-fex-<commit7>-gfx-<graphics8>).
 # The name changes with the Wine or FEX commit and with the DXVK, vkd3d-proton
-# or Mesa version; a build that only changes packaging replaces the assets of
-# the existing Release.
+# or Mesa version. Published Releases are treated as immutable because App
+# recipes pin them by sha256: a rebuild with the same name and a different
+# sha256 fails rather than overwriting the existing assets.
 name: build
 
 on:
@@ -127,9 +128,10 @@ jobs:
         key: ${{ steps.export.outputs.key }}
 
     # Restores only ever take the newest snapshot, and each one carries
-    # everything the next run needs, so older ones are dead weight.
+    # everything the next run needs, so older ones are dead weight. Only prune
+    # after a successful build so a failed run never evicts the last good cache.
     - name: Keep only the newest snapshot
-      if: always() && steps.save.outcome == 'success'
+      if: steps.build.outcome == 'success' && steps.save.outcome == 'success'
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
@@ -184,8 +186,18 @@ jobs:
         Built from ${GITHUB_SHA}. sha256 ${RUNTIME_SHA256}, ${RUNTIME_FILES} files, ${RUNTIME_BYTES} bytes unpacked."
         files=(out/runtime/artifacts/*)
         if gh release view "$RUNTIME_NAME" >/dev/null 2>&1; then
-          gh release upload "$RUNTIME_NAME" --clobber "${files[@]}"
-          gh release edit "$RUNTIME_NAME" --notes "$notes"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          existing_sha=""
+          if gh release download "$RUNTIME_NAME" --pattern runtime.env --dir "$tmp" >/dev/null 2>&1; then
+            existing_sha="$(sed -n 's/^RUNTIME_SHA256=//p' "$tmp/runtime.env" | head -n 1)"
+          fi
+          if [ -n "$existing_sha" ] && [ "$existing_sha" = "$RUNTIME_SHA256" ]; then
+            echo "Release $RUNTIME_NAME already published with matching sha256 ($RUNTIME_SHA256); skipping upload."
+          else
+            echo "::error::Release $RUNTIME_NAME already exists with sha256 '${existing_sha:-unknown}', refusing to overwrite with '$RUNTIME_SHA256'." >&2
+            exit 1
+          fi
         else
           gh release create "$RUNTIME_NAME" --target "$GITHUB_SHA" --title "$RUNTIME_NAME" \
             --notes "$notes" "${files[@]}"

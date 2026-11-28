@@ -14,15 +14,18 @@ jobs:
 
       - name: shellcheck
         run: |
-          mapfile -t scripts < <(find . -name '*.sh' -not -path './.git/*' | sort)
+          mapfile -t scripts < <(find . -name '*.sh' -not -path './.git/*' -not -path './.bst/*' -not -path './out/*' | sort)
+          scripts+=(./bst)
           printf 'checking %d scripts\n' "${#scripts[@]}"
           shellcheck -S warning -f gcc "${scripts[@]}"
 
       - name: bash -n
-        run: find . -name '*.sh' -not -path './.git/*' -print0 | xargs -0 -n1 bash -n
+        run: |
+          find . -name '*.sh' -not -path './.git/*' -not -path './.bst/*' -not -path './out/*' -print0 | xargs -0 -n1 bash -n
+          bash -n ./bst
 
       - name: python compiles
-        run: find . -name '*.py' -not -path './.git/*' -print0 | xargs -0 python3 -m py_compile
+        run: find . -name '*.py' -not -path './.git/*' -not -path './.bst/*' -not -path './out/*' -print0 | xargs -0 python3 -m py_compile
 
       - name: executable bit on entrypoints
         run: test -x bst
