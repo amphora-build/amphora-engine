@@ -97,12 +97,12 @@ outputs() {
   ( cd "$BUILD/wine" &&
     find dlls programs loader server -type f ${1:+-newer "$1"} \
       \( -name '*.so' -o -path '*-windows/*' -o -path loader/wine -o -path server/wineserver \) \
-      ! -name '*.o' ! -name '*.a' ! -name '*.spec.*' ! -name '*.fake' 2>/dev/null ) |
+      ! -name '*.o' ! -name '*.a' ! -name '*.spec.*' ! -name '*.fake' ! -name '*.res' 2>/dev/null ) |
     sed -e 's#^server/wineserver$#&\tbin/wineserver#' \
         -e 's#^loader/wine$#&\tlib/wine/aarch64-unix/wine#' \
         -e 's#^.*/\(aarch64-windows\|i386-windows\)/\([^/]*\)$#&\tlib/wine/\1/\2#' \
         -e 's#^\(dlls\|programs\)/.*/\([^/]*\.so\)$#&\tlib/wine/aarch64-unix/\2#' |
-    grep -P '\t(bin|lib)/' | sort -t "$(printf '\t')" -k2 -u
+    awk -F'\t' '$2 ~ /^(bin|lib)\//' | sort -t "$(printf '\t')" -k2 -u
 }
 
 changed() {

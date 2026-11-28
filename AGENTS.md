@@ -37,10 +37,12 @@ ANDROID_SERIAL=HA262AAH dev/push.sh --tree <目录>   # 别的元素的产物（
 ## 检查（同 `.github/workflows/lint.yml`）
 
 ```bash
-mapfile -t scripts < <(find . -name '*.sh' -not -path './.git/*' | sort)
+mapfile -t scripts < <(find . -name '*.sh' -not -path './.git/*' -not -path './.bst/*' -not -path './out/*' | sort)
+scripts+=(./bst)
 shellcheck -S warning -f gcc "${scripts[@]}"
-find . -name '*.sh' -not -path './.git/*' -print0 | xargs -0 -n1 bash -n
-find . -name '*.py' -not -path './.git/*' -print0 | xargs -0 python3 -m py_compile
+find . -name '*.sh' -not -path './.git/*' -not -path './.bst/*' -not -path './out/*' -print0 | xargs -0 -n1 bash -n
+bash -n ./bst
+find . -name '*.py' -not -path './.git/*' -not -path './.bst/*' -not -path './out/*' -print0 | xargs -0 python3 -m py_compile
 test -x bst
 python3 ci/lint/check-bst-inline-sh.py   # 要 pyyaml
 python3 ci/lint/check-pins.py
