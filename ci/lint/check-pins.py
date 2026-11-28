@@ -88,6 +88,12 @@ def main() -> int:
     if tarball != f"mesa:mesa-{mesa}.tar.xz":
         errors.append(f"mesa/turnip.bst: source {tarball} is not Mesa {mesa}")
 
+    fonts = load("elements/fonts/liberation.bst")
+    fonts_ver = str(fonts["environment"]["FONTS_VERSION"])
+    fonts_tar = next(s["url"] for s in fonts["sources"] if s.get("kind") == "tar")
+    if not fonts_tar.endswith(f"/liberation-fonts-ttf-{fonts_ver}.tar.gz"):
+        errors.append(f"fonts/liberation.bst: source {fonts_tar} is not Liberation {fonts_ver}")
+
     conf = load("project.conf")
     api = {
         "project.conf target-triple": grab("project.conf", r"^\s*target-triple:\s*aarch64-linux-android(\d+)\s*$"),

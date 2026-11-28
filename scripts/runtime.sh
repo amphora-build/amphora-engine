@@ -30,13 +30,14 @@
 #                                 (ARM64EC) and i386-windows; the SDK links
 #                                 them into prefixes
 #   lib/wine/vkd3d-proton/        vkd3d-proton, likewise
+#   share/fonts/                  core Western TTF aliases (Liberation)
 #   share/wine/                   nls, fonts, wine.inf
 #   share/fex-emu/Config.json     FEX defaults (FEX_APP_CONFIG_LOCATION)
 # Executables need no exec bit on the device: the SDK and Wine start them
 # through /system/bin/linker64.
 set -euo pipefail
 
-: "${WINE_ROOT:?}" "${FEX_ROOT:?}" "${DXVK_ROOT:?}" "${VKD3D_ROOT:?}" "${TURNIP_ROOT:?}" "${TARGET_SYSROOT:?}" "${OUTPUT_DIR:?}" "${ANDROID_NDK_HOME:?}" "${LLVM_MINGW_ROOT:?}"
+: "${WINE_ROOT:?}" "${FEX_ROOT:?}" "${DXVK_ROOT:?}" "${VKD3D_ROOT:?}" "${TURNIP_ROOT:?}" "${FONTS_ROOT:?}" "${TARGET_SYSROOT:?}" "${OUTPUT_DIR:?}" "${ANDROID_NDK_HOME:?}" "${LLVM_MINGW_ROOT:?}"
 : "${WINE_COMMIT:?}" "${WINE_UPSTREAM_TAG:?}" "${TARGET_TRIPLE:?}"
 # Everything in the archive is built for this API level, so it is the floor.
 min_sdk="${TARGET_TRIPLE##*android}"
@@ -50,6 +51,7 @@ mkdir -p "$STAGE/bin" "$STAGE/lib" "$STAGE/share"
 cp -a "$WINE_ROOT/bin/wineserver" "$STAGE/bin/"
 cp -a "$WINE_ROOT/lib/wine" "$STAGE/lib/"
 cp -a "$WINE_ROOT/share/wine" "$STAGE/share/"
+cp -a "$FONTS_ROOT/share/fonts" "$STAGE/share/"
 cp -L "$TARGET_SYSROOT/usr/lib/libfreetype.so" "$STAGE/lib/libfreetype.so"
 for f in lib/wine/aarch64-windows/libarm64ecfex.dll lib/wine/aarch64-windows/libwow64fex.dll \
          lib/wine/aarch64-unix/libarm64ecfex.so lib/wine/aarch64-unix/libwow64fex.so; do
@@ -154,9 +156,12 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 # shellcheck source=/dev/null
 . "$TURNIP_ROOT/amphora-turnip.env"
 : "${MESA_VERSION:?amphora-turnip.env has no MESA_VERSION}" "${MESA_PATCHES:?amphora-turnip.env has no MESA_PATCHES}"
+# shellcheck source=/dev/null
+. "$FONTS_ROOT/amphora-fonts.env"
+: "${FONTS_VERSION:?amphora-fonts.env has no FONTS_VERSION}" "${FONTS_HASH:?amphora-fonts.env has no FONTS_HASH}"
 # A release is named after its archive and recipes pin it by name and hash, so
 # the name must change with anything that changes the content.
-graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\n' "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" |
+graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nfonts=%s+%s\n' "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" "$FONTS_VERSION" "$FONTS_HASH" |
   sha256sum | cut -c1-8)"
 name="amphora-wine-${version}-${commit12}-fex-$(printf '%s' "$FEX_COMMIT" | cut -c1-7)-gfx-${graphics}"
 
@@ -235,5 +240,6 @@ DXVK_COMMIT=$DXVK_COMMIT
 VKD3D_VERSION=$VKD3D_VERSION
 VKD3D_COMMIT=$VKD3D_COMMIT
 MESA_VERSION=$MESA_VERSION
+FONTS_VERSION=$FONTS_VERSION
 ENV
 echo "runtime: $archive ($size bytes, $files files, $bytes bytes unpacked, sha256 $sha)"
