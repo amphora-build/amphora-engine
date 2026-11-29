@@ -41,6 +41,12 @@ EXPECTED_FULL_NAMES = (
 
 SHARED_OUTLINE_TABLES = ("glyf", "loca", "maxp", "hmtx", "post", "hhea")
 CU2QU_MAX_ERR = 1.0
+# Match Windows Microsoft YaHei vertical line-height ratio (2167/2048 = 1.058,
+# 536/2048 = 0.262 -> 1.320x em) on Noto Sans CJK's 1000 UPM. Stock Noto's
+# 1160+288 = 1.448x em makes GDI tmHeight overflow tight Win32 single-line
+# controls sized for YaHei (e.g. 17pt -> 34px > 31px, 22pt -> 42px > 41px).
+WIN_ASCENT = 1058
+WIN_DESCENT = 262
 
 
 def convert_shared_outlines(src: Path) -> tuple[list[str], dict[str, bytes], int]:
@@ -93,6 +99,11 @@ def convert_shared_outlines(src: Path) -> tuple[list[str], dict[str, bytes], int
 
         font.sfntVersion = "\000\001\000\000"
 
+        hhea = font["hhea"]
+        hhea.ascent = WIN_ASCENT
+        hhea.descent = -WIN_DESCENT
+        hhea.lineGap = 0
+
         # Compile shared tables in dependency order so loca/head.indexToLocFormat
         # and maxp stats are finalized identically to TTFont.save().
         raw: dict[str, bytes] = {}
@@ -138,6 +149,9 @@ def build_ttc(src: Path, dst: Path) -> None:
             tb = DefaultTable(tag)
             tb.data = raw[tag]
             f.tables[tag] = tb
+        os2 = f["OS/2"]
+        os2.usWinAscent = WIN_ASCENT
+        os2.usWinDescent = WIN_DESCENT
         f["head"].indexToLocFormat = index_to_loc_format
         f.sfntVersion = "\000\001\000\000"
         faces.append(f)
@@ -164,6 +178,10 @@ def verify_ttc(path: Path, expected_loca_format: int) -> None:
                 raise RuntimeError(f"face {i}: indexToLocFormat mismatch")
             if f["OS/2"].usWeightClass != 400:
                 raise RuntimeError(f"face {i}: unexpected usWeightClass {f['OS/2'].usWeightClass}")
+            if f["OS/2"].usWinAscent != WIN_ASCENT or f["OS/2"].usWinDescent != WIN_DESCENT:
+                raise RuntimeError(
+                    f"face {i}: unexpected win metrics {f['OS/2'].usWinAscent}/{f['OS/2'].usWinDescent}"
+                )
             got = f["name"].getName(4, 3, 1, 0x0409)
             if got is None or got.toUnicode() != expected_full:
                 raise RuntimeError(f"face {i}: nameID 4 mismatch: got {got!r}, expected {expected_full!r}")
