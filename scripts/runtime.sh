@@ -19,6 +19,8 @@
 #   amphora-runtime.json          what this is, for the SDK installer
 #   bin/wineserver
 #   lib/libfreetype.so            on LD_LIBRARY_PATH
+#   lib/libgnutls.so              on LD_LIBRARY_PATH (plus libnettle.so.8,
+#                                 libhogweed.so.6, libgmp.so)
 #   lib/libvulkan_freedreno.so    Turnip, the Vulkan driver (an Android HAL
 #                                 module, opened by Wine's display driver)
 #   lib/wine/aarch64-unix/        wine (loader), ntdll.so, ... (no preloader),
@@ -30,7 +32,8 @@
 #                                 (ARM64EC) and i386-windows; the SDK links
 #                                 them into prefixes
 #   lib/wine/vkd3d-proton/        vkd3d-proton, likewise
-#   share/fonts/                  core Western TTF aliases (Liberation)
+#   share/fonts/                  core Western TTF aliases (Liberation) and
+#                                 static TrueType Noto Sans CJK Regular TTC
 #   share/wine/                   nls, fonts, wine.inf
 #   share/fex-emu/Config.json     FEX defaults (FEX_APP_CONFIG_LOCATION)
 # Executables need no exec bit on the device: the SDK and Wine start them
@@ -52,7 +55,10 @@ cp -a "$WINE_ROOT/bin/wineserver" "$STAGE/bin/"
 cp -a "$WINE_ROOT/lib/wine" "$STAGE/lib/"
 cp -a "$WINE_ROOT/share/wine" "$STAGE/share/"
 cp -a "$FONTS_ROOT/share/fonts" "$STAGE/share/"
-cp -L "$TARGET_SYSROOT/usr/lib/libfreetype.so" "$STAGE/lib/libfreetype.so"
+syslibs=(libfreetype.so libgmp.so libnettle.so.8 libhogweed.so.6 libgnutls.so)
+for lib in "${syslibs[@]}"; do
+  cp -L "$TARGET_SYSROOT/usr/lib/$lib" "$STAGE/lib/$lib"
+done
 for f in lib/wine/aarch64-windows/libarm64ecfex.dll lib/wine/aarch64-windows/libwow64fex.dll \
          lib/wine/aarch64-unix/libarm64ecfex.so lib/wine/aarch64-unix/libwow64fex.so; do
   cp "$FEX_ROOT/$f" "$STAGE/$f"
@@ -132,13 +138,98 @@ find "$STAGE" -type f -print0 | while IFS= read -r -d '' f; do
   fi
 done
 
-# Wine's soname for FreeType must be what we ship.
-want_soname="$("$NDK_BIN/llvm-readelf" -dW "$STAGE/lib/libfreetype.so" |
-  sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')"
-if [ "$want_soname" != libfreetype.so ]; then
-  echo "unexpected FreeType soname '$want_soname'" >&2
+# H6: prevent LD_LIBRARY_PATH libraries from shadowing Android platform libs,
+# verify every ELF's DT_NEEDED resolves cleanly, and verify Wine's SONAME_*
+# macros match what the runtime or NDK provides.
+ndk_sysroot_libs="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/$min_sdk"
+android_sys_list=.bst/scripts/android-system-libs.txt
+test -d "$ndk_sysroot_libs" || { echo "missing NDK sysroot libs dir: $ndk_sysroot_libs" >&2; exit 1; }
+test -f "$android_sys_list" || { echo "missing Android system libs snapshot: $android_sys_list" >&2; exit 1; }
+
+declare -A ndk_libs=()
+for f in "$ndk_sysroot_libs"/lib*.so; do
+  [ -e "$f" ] || continue
+  ndk_libs["$(basename "$f")"]=1
+done
+if [ "${#ndk_libs[@]}" -lt 10 ]; then
+  echo "NDK sysroot lib list unexpectedly small (${#ndk_libs[@]})" >&2
   exit 1
 fi
+
+declare -A android_sys_libs=()
+while IFS= read -r line; do
+  case "$line" in
+    ''|'#'*) continue ;;
+  esac
+  android_sys_libs["$line"]=1
+done < "$android_sys_list"
+for sentinel in libz.so libssl.so libcrypto.so libexpat.so libxml2.so \
+                libpng.so libjpeg.so libsqlite.so libEGL.so libGLESv2.so libvulkan.so; do
+  if [ -z "${android_sys_libs[$sentinel]+x}" ]; then
+    echo "$android_sys_list: missing sentinel entry '$sentinel'" >&2
+    exit 1
+  fi
+done
+
+declare -A shipped_libs=()
+declare -A wine_unix_libs=()
+for f in "$STAGE/lib"/*; do
+  [ -f "$f" ] || continue
+  "$NDK_BIN/llvm-readelf" -h "$f" >/dev/null 2>&1 || continue
+  base="$(basename "$f")"
+  soname="$("$NDK_BIN/llvm-readelf" -dW "$f" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')"
+  if [ -n "${ndk_libs[$base]+x}" ] || [ -n "${android_sys_libs[$base]+x}" ]; then
+    echo "H6: lib/$base collides with Android platform library" >&2
+    exit 1
+  fi
+  if [ -n "$soname" ]; then
+    if [ -n "${ndk_libs[$soname]+x}" ] || [ -n "${android_sys_libs[$soname]+x}" ]; then
+      echo "H6: lib/$base SONAME '$soname' collides with Android platform library" >&2
+      exit 1
+    fi
+    if [ "$soname" != "$base" ]; then
+      echo "H6: lib/$base has mismatched SONAME '$soname'" >&2
+      exit 1
+    fi
+  fi
+  shipped_libs["$base"]=1
+done
+for f in "$STAGE/lib/wine/aarch64-unix"/*; do
+  [ -f "$f" ] || continue
+  wine_unix_libs["$(basename "$f")"]=1
+done
+
+while IFS= read -r -d '' f; do
+  "$NDK_BIN/llvm-readelf" -h "$f" >/dev/null 2>&1 || continue
+  rel="${f#"$STAGE"/}"
+  while IFS= read -r needed; do
+    [ -n "$needed" ] || continue
+    if [ -n "${shipped_libs[$needed]+x}" ] || [ -n "${ndk_libs[$needed]+x}" ] || [ -n "${wine_unix_libs[$needed]+x}" ]; then
+      continue
+    fi
+    # Turnip is an Android Vulkan HAL module loaded directly from the runtime.
+    if [ "$rel" = "lib/libvulkan_freedreno.so" ] && { [ "$needed" = "libcutils.so" ] || [ "$needed" = "libhardware.so" ]; }; then
+      continue
+    fi
+    echo "H6: $rel has unexpected DT_NEEDED '$needed'" >&2
+    exit 1
+  done < <("$NDK_BIN/llvm-readelf" -dW "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+done < <(find "$STAGE" -type f -print0)
+
+# Wine's configure-detected SONAME_* libraries must be provided by $STAGE/lib or NDK.
+wine_sonames="$WINE_ROOT/amphora-wine-sonames.txt"
+test -f "$wine_sonames" || { echo "H6: missing $wine_sonames (update scripts/wine.sh)" >&2; exit 1; }
+while IFS='=' read -r macro soname; do
+  [ -n "$macro" ] || continue
+  case "$macro" in
+    # Wine defines SONAME_LIBODBC unconditionally even when ODBC is absent.
+    SONAME_LIBODBC) continue ;;
+  esac
+  if [ -z "${shipped_libs[$soname]+x}" ] && [ -z "${ndk_libs[$soname]+x}" ]; then
+    echo "H6: Wine $macro='$soname' is neither shipped in lib/ nor in NDK API $min_sdk" >&2
+    exit 1
+  fi
+done < "$wine_sonames"
 
 # shellcheck source=/dev/null
 . "$WINE_ROOT/amphora-wine.env"
@@ -159,9 +250,15 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 # shellcheck source=/dev/null
 . "$FONTS_ROOT/amphora-fonts.env"
 : "${FONTS_VERSION:?amphora-fonts.env has no FONTS_VERSION}" "${FONTS_HASH:?amphora-fonts.env has no FONTS_HASH}"
+# shellcheck source=/dev/null
+. "$FONTS_ROOT/amphora-cjk-fonts.env"
+: "${CJK_FONTS_VERSION:?amphora-cjk-fonts.env has no CJK_FONTS_VERSION}" "${CJK_FONTS_HASH:?amphora-cjk-fonts.env has no CJK_FONTS_HASH}"
 # A release is named after its archive and recipes pin it by name and hash, so
 # the name must change with anything that changes the content.
-graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nfonts=%s+%s\n' "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" "$FONTS_VERSION" "$FONTS_HASH" |
+syslibs_hash="$( ( cd "$STAGE/lib" && LC_ALL=C sha256sum "${syslibs[@]}" ) | sha256sum | cut -c1-8 )"
+graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\n' \
+  "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" \
+  "$FONTS_VERSION" "$FONTS_HASH" "$CJK_FONTS_VERSION" "$CJK_FONTS_HASH" "$syslibs_hash" |
   sha256sum | cut -c1-8)"
 name="amphora-wine-${version}-${commit12}-fex-$(printf '%s' "$FEX_COMMIT" | cut -c1-7)-gfx-${graphics}"
 
@@ -241,5 +338,6 @@ VKD3D_VERSION=$VKD3D_VERSION
 VKD3D_COMMIT=$VKD3D_COMMIT
 MESA_VERSION=$MESA_VERSION
 FONTS_VERSION=$FONTS_VERSION
+CJK_FONTS_VERSION=$CJK_FONTS_VERSION
 ENV
 echo "runtime: $archive ($size bytes, $files files, $bytes bytes unpacked, sha256 $sha)"

@@ -22,7 +22,13 @@ depends:
   type: build
 - filename: fonts/liberation.bst
   type: build
+- filename: fonts/noto-cjk.bst
+  type: build
 - filename: libs/freetype.bst
+  type: build
+  config:
+    location: /opt/android-sysroot
+- filename: libs/gnutls.bst
   type: build
   config:
     location: /opt/android-sysroot
@@ -30,6 +36,9 @@ depends:
 sources:
 - kind: local
   path: scripts/runtime.sh
+  directory: .bst/scripts
+- kind: local
+  path: scripts/android-system-libs.txt
   directory: .bst/scripts
 
 environment:
@@ -46,7 +55,7 @@ environment:
   OUTPUT_DIR: "%{install-root}/artifacts"
   # Must match the git source ref of wine/wine.bst (BuildStream strips .git,
   # so the build cannot ask). ci/lint/check-pins.py enforces it.
-  WINE_COMMIT: 931eb958d916805ad8c1825b7dbb1f20db29fb8b
+  WINE_COMMIT: 0618383dd3fd1a1e809d44f02d5a14133d18b53a
   WINE_UPSTREAM_TAG: experimental-11.0-20261027b
 
 config:
