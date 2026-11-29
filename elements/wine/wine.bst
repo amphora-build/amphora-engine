@@ -18,6 +18,10 @@ depends:
   type: build
   config:
     location: /opt/android-sysroot
+- filename: libs/gnutls.bst
+  type: build
+  config:
+    location: /opt/android-sysroot
 - filename: wine/script.bst
   type: build
 - filename: tools/ccache.bst
@@ -37,7 +41,7 @@ sources:
 - kind: git
   url: amphora:proton-wine.git
   track: amphora/exp-11.0-20261027b
-  ref: 931eb958d916805ad8c1825b7dbb1f20db29fb8b
+  ref: 0618383dd3fd1a1e809d44f02d5a14133d18b53a
   checkout-submodules: false
 
 environment:

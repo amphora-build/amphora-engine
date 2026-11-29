@@ -94,6 +94,12 @@ def main() -> int:
     if not fonts_tar.endswith(f"/liberation-fonts-ttf-{fonts_ver}.tar.gz"):
         errors.append(f"fonts/liberation.bst: source {fonts_tar} is not Liberation {fonts_ver}")
 
+    cjk_fonts = load("elements/fonts/noto-cjk.bst")
+    cjk_commit = str(cjk_fonts["environment"]["CJK_FONTS_COMMIT"])
+    cjk_src = next(s["url"] for s in cjk_fonts["sources"] if s.get("filename") == "NotoSansCJK-Regular.ttc")
+    if f"/{cjk_commit}/" not in cjk_src:
+        errors.append(f"fonts/noto-cjk.bst: source {cjk_src} does not match CJK_FONTS_COMMIT {cjk_commit}")
+
     conf = load("project.conf")
     api = {
         "project.conf target-triple": grab("project.conf", r"^\s*target-triple:\s*aarch64-linux-android(\d+)\s*$"),

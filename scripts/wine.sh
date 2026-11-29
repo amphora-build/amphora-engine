@@ -164,10 +164,11 @@ configure_flags=(
   # amd_ags_x64 needs libdrm.
   --disable-amd_ags_x64
   --enable-wineandroid_drv
+  --with-aaudio
   --with-freetype
   --without-alsa --without-capi --without-coreaudio --without-cups --without-dbus
   --without-ffmpeg --without-fontconfig --without-gettext --with-gettextpo=no
-  --without-gnutls --without-gphoto --without-gssapi --without-gstreamer
+  --with-gnutls --without-gphoto --without-gssapi --without-gstreamer
   --without-inotify --without-krb5 --without-netapi --without-opencl --without-oss
   --without-pcap --without-pcsclite --without-piper --without-pulse --without-sane
   --without-sdl --without-udev --without-unwind --without-usb --without-v4l2
@@ -271,7 +272,7 @@ configure_all() {
     host_env
     cd "$TOOLS"
     "$(realpath --relative-to="$TOOLS" "$SRC")/configure" --enable-win64 --without-x --without-gstreamer --without-vulkan \
-      --without-wayland --without-pulse --without-alsa --without-sdl --disable-tests
+      --without-wayland --without-aaudio --without-pulse --without-alsa --without-sdl --disable-tests
   )
   (
     target_env
@@ -309,18 +310,26 @@ install_tree() {
   version="$(sed -n 's/^Wine version //p' "$SRC/VERSION")"
   test -n "$version"
   printf 'WINE_VERSION=%s\n' "$version" > "$root/amphora-wine.env"
+  # Export configure-detected SONAME_* macros so runtime.sh (H6) can verify
+  # every runtime-loaded library matches what the runtime or NDK ships.
+  sed -n 's/^#define \(SONAME_[^ ]*\) "\(.*\)"$/\1=\2/p' "$BUILD/include/config.h" |
+    LC_ALL=C sort -u > "$root/amphora-wine-sonames.txt"
+  test -s "$root/amphora-wine-sonames.txt" || { echo "no SONAME_* macros found in config.h" >&2; exit 1; }
   for f in \
     bin/wineserver \
     lib/wine/aarch64-unix/wine \
     lib/wine/aarch64-unix/ntdll.so \
     lib/wine/aarch64-unix/win32u.so \
+    lib/wine/aarch64-unix/wineaaudio.so \
     lib/wine/aarch64-unix/wineandroid.so \
     lib/wine/aarch64-windows/ntdll.dll \
     lib/wine/aarch64-windows/kernelbase.dll \
+    lib/wine/aarch64-windows/wineaaudio.drv \
     lib/wine/aarch64-windows/wineandroid.drv \
     lib/wine/aarch64-windows/explorer.exe \
     lib/wine/i386-windows/ntdll.dll \
     lib/wine/i386-windows/kernelbase.dll \
+    lib/wine/i386-windows/wineaaudio.drv \
     share/wine/wine.inf \
     share/wine/nls/l_intl.nls; do
     test -f "$root/$f" || { echo "missing from the Wine install: $f" >&2; exit 1; }
