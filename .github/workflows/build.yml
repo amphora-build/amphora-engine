@@ -44,11 +44,8 @@ permissions:
   actions: write
   contents: write
 
-# Snapshots are immutable and cannot be merged; serialize runs on the same ref
-# so every main build restores and extends the latest one.
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: false
+# Concurrency group temporarily disabled while GitHub Actions concurrency
+# scheduler returns 500 Internal Server Error before job creation.
 
 env:
   # Bump to drop every snapshot (e.g. after a layout change in ci/cache/snapshot.py).
