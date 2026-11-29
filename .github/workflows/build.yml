@@ -12,7 +12,13 @@ on:
     branches: [main]
     paths:
     - "elements/**"
+    - "!elements/mesa/lavapipe.bst"
+    - "!elements/mesa/patches-lvp/**"
+    - "!elements/libs/llvm.bst"
+    - "!elements/libs/libdrm.bst"
     - "scripts/**"
+    - "!scripts/lavapipe.sh"
+    - "!scripts/llvm.sh"
     - "ci/cache/**"
     - "ci/setup/**"
     - "project.conf"
@@ -22,7 +28,13 @@ on:
   pull_request:
     paths:
     - "elements/**"
+    - "!elements/mesa/lavapipe.bst"
+    - "!elements/mesa/patches-lvp/**"
+    - "!elements/libs/llvm.bst"
+    - "!elements/libs/libdrm.bst"
     - "scripts/**"
+    - "!scripts/lavapipe.sh"
+    - "!scripts/llvm.sh"
     - "ci/cache/**"
     - "ci/setup/**"
     - "project.conf"

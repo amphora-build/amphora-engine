@@ -1,13 +1,35 @@
-# Experimental build of Mesa 26.3.1 Lavapipe (software Vulkan Android HAL)
-# with static Android aarch64 LLVM 20.1.8 and static libdrm.
-# Runs only on the exp/lavapipe branch or manual dispatch; never touches main
-# releases or runtime.bst.
+# Build Mesa Lavapipe (software Vulkan Android HAL: libvulkan_lvp.so +
+# vulkan.lvp.so) with static Android aarch64 LLVM 20.1.8 and static libdrm,
+# for Amphora's cloud device-smoke CI (ReDroid 15). Never included in
+# runtime.bst or device Releases (release runtimes use Turnip only, D4).
 name: lavapipe
 
 on:
   push:
-    branches: [exp/lavapipe]
+    branches: [main]
+    paths:
+    - "elements/mesa/lavapipe.bst"
+    - "elements/mesa/patches-lvp/**"
+    - "elements/mesa/glslang.bst"
+    - "elements/libs/llvm.bst"
+    - "elements/libs/libdrm.bst"
+    - "scripts/lavapipe.sh"
+    - "scripts/llvm.sh"
+    - ".github/workflows/lavapipe.yml"
+  pull_request:
+    paths:
+    - "elements/mesa/lavapipe.bst"
+    - "elements/mesa/patches-lvp/**"
+    - "elements/mesa/glslang.bst"
+    - "elements/libs/llvm.bst"
+    - "elements/libs/libdrm.bst"
+    - "scripts/lavapipe.sh"
+    - "scripts/llvm.sh"
+    - ".github/workflows/lavapipe.yml"
   workflow_dispatch:
+  # Keep the LLVM 20.1.8 snapshot cache alive past GitHub's 7-day eviction.
+  schedule:
+  - cron: "47 3 * * 2"
 
 permissions:
   actions: write
@@ -56,7 +78,9 @@ jobs:
 
     - name: Export snapshot
       id: export
-      if: always() && steps.restore.outputs.cache-hit != 'true' && steps.build.outcome != 'skipped'
+      if: >-
+        always() && github.ref == 'refs/heads/main' &&
+        steps.restore.outputs.cache-hit != 'true' && steps.build.outcome != 'skipped'
       run: |
         key="${{ steps.key.outputs.key }}"
         if [ "${{ steps.build.outcome }}" != success ]; then
@@ -74,12 +98,12 @@ jobs:
         key: ${{ steps.export.outputs.key }}
 
     - name: Keep only the newest snapshot
-      if: always() && steps.save.outcome == 'success'
+      if: steps.build.outcome == 'success' && steps.save.outcome == 'success'
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
       run: |
-        gh cache list --ref "$GITHUB_REF" --key "$SNAPSHOT_PREFIX" --limit 100 \
+        gh cache list --ref refs/heads/main --key "$SNAPSHOT_PREFIX" --limit 100 \
             --json id,createdAt --jq 'sort_by(.createdAt) | reverse | .[1:][]?.id' |
           while read -r id; do
             [ -n "$id" ] && gh api --method DELETE "repos/$GH_REPO/actions/caches/$id"

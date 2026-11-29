@@ -12,7 +12,8 @@ scripts/wine.sh rather than project.conf, so a few facts are necessarily repeate
 - the DXVK and vkd3d-proton commits: each element's source `ref` == its
   `DXVK_COMMIT` / `VKD3D_COMMIT` (the runtime's manifest and name are built
   from them), and the version strings written next to them name that commit;
-- the Mesa version: mesa/turnip.bst's tarball == its `MESA_VERSION`;
+- the Mesa version: mesa/turnip.bst and mesa/lavapipe.bst share the same
+  `MESA_VERSION`, tarball URL, and sha256;
 - the Android API level: project.conf `target-triple` and the meson cross
   file next to it. Wine (scripts/wine.sh) and the manifest's minSdk
   (scripts/runtime.sh) read `target-triple` through TARGET_TRIPLE.
@@ -84,9 +85,20 @@ def main() -> int:
 
     turnip = load("elements/mesa/turnip.bst")
     mesa = turnip["environment"]["MESA_VERSION"]
-    tarball = next(s["url"] for s in turnip["sources"] if s.get("kind") == "tar")
-    if tarball != f"mesa:mesa-{mesa}.tar.xz":
-        errors.append(f"mesa/turnip.bst: source {tarball} is not Mesa {mesa}")
+    turnip_tar = next(s for s in turnip["sources"] if s.get("kind") == "tar")
+    if turnip_tar["url"] != f"mesa:mesa-{mesa}.tar.xz":
+        errors.append(f"mesa/turnip.bst: source {turnip_tar['url']} is not Mesa {mesa}")
+
+    lavapipe = load("elements/mesa/lavapipe.bst")
+    lvp_mesa = lavapipe["environment"]["MESA_VERSION"]
+    lvp_tar = next(s for s in lavapipe["sources"] if s.get("kind") == "tar")
+    if lvp_tar["url"] != f"mesa:mesa-{lvp_mesa}.tar.xz":
+        errors.append(f"mesa/lavapipe.bst: source {lvp_tar['url']} is not Mesa {lvp_mesa}")
+    if lvp_mesa != mesa or lvp_tar["ref"] != turnip_tar["ref"]:
+        errors.append(
+            f"mesa/lavapipe.bst (Mesa {lvp_mesa}, {lvp_tar['ref'][:12]}) != "
+            f"mesa/turnip.bst (Mesa {mesa}, {turnip_tar['ref'][:12]})"
+        )
 
     fonts = load("elements/fonts/liberation.bst")
     fonts_ver = str(fonts["environment"]["FONTS_VERSION"])

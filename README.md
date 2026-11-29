@@ -37,6 +37,11 @@ runtime.bst                 打包、strip、校验、写 manifest（scripts/run
 ├── libs/freetype.bst
 └── sdk/toolchain.bst       stack：宿主 SDK + NDK r29 + llvm-mingw（换版本只改这里）
 buildstream-sdk.bst         junction：上面三样和 meson profile
+
+mesa/lavapipe.bst           独立 CI 目标（不进 runtime.bst，D4）：云端 device-smoke 用的软渲染 Vulkan HAL
+├── mesa/glslang.bst        （scripts/lavapipe.sh；mesa/patches-lvp/）
+├── libs/llvm.bst           静态 Android aarch64 LLVM 20.1.8（scripts/llvm.sh）
+└── libs/libdrm.bst         最小静态 libdrm（只为开启 dmabuf / AHB 导入）
 ```
 
 新库放 `libs/`，按里程碑加，跟着第一个用到它的元素进来（`project.conf` 的 alias 也一样）。

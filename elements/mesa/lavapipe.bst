@@ -1,11 +1,11 @@
 kind: manual
 
 description: |
-  Experimental Lavapipe: Mesa 26.3.1's software Vulkan driver (llvmpipe +
-  lavapipe) built as an Android aarch64 Vulkan HAL module (libvulkan_lvp.so
-  and vulkan.lvp.so, exporting HMI) with static LLVM 20.1.8 and static
-  libdrm. Not part of runtime.bst (Amphora's release runtime uses Turnip
-  only, D4).
+  Lavapipe: Mesa 26.3.1's software Vulkan driver (llvmpipe + lavapipe) built
+  as an Android aarch64 Vulkan HAL module (libvulkan_lvp.so and vulkan.lvp.so,
+  exporting HMI) with static LLVM 20.1.8 and static libdrm. Used by cloud
+  device-smoke CI; not part of runtime.bst (Amphora's release runtime uses
+  Turnip only, D4).
 
 depends:
 - filename: sdk/toolchain.bst

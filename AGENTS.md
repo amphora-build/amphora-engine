@@ -30,7 +30,8 @@ ANDROID_SERIAL=HA262AAH dev/push.sh --tree <目录>   # 别的元素的产物（
 
 - 正式 runtime **只由 CI 构建**（`.github/workflows/build.yml`，main 上发 Release）。本地 VM 构建出过 481 个内容全为 0 的 i386 DLL，原因没查；本地产物不要装到设备上。
 - 升级 Wine 或 FEX：改 source `ref`，同时改重复写的值，即 `runtime.bst` 的 `WINE_COMMIT`，以及 `fex/fex.bst` 的 `FEX_COMMIT`、`FEX_DESCRIBE`。`ci/lint/check-pins.py` 会检查这几处是否一致。
-- 升级 DXVK 或 vkd3d-proton（跟 Proton tag 的子模块走）：改 source `ref` 和元素里的 `DXVK_COMMIT` / `DXVK_DESCRIBE`、`VKD3D_COMMIT` / `VKD3D_BUILD` / `VKD3D_DESCRIBE`（怎么得到这些值写在元素的注释里）；子模块的 commit 也要跟着对（嵌套的子模块是单独的 git source）。升级 Mesa：改 tarball、sha256 和 `MESA_VERSION`，看 `elements/mesa/patches/` 里的补丁上游有没有了。
+- 升级 DXVK 或 vkd3d-proton（跟 Proton tag 的子模块走）：改 source `ref` 和元素里的 `DXVK_COMMIT` / `DXVK_DESCRIBE`、`VKD3D_COMMIT` / `VKD3D_BUILD` / `VKD3D_DESCRIBE`（怎么得到这些值写在元素的注释里）；子模块的 commit 也要跟着对（嵌套的子模块是单独的 git source）。升级 Mesa：同步改 `elements/mesa/turnip.bst` 和 `elements/mesa/lavapipe.bst` 的 tarball、sha256 和 `MESA_VERSION`（`check-pins.py` 会检查两者一致），并看 `elements/mesa/patches/`、`patches-lvp/` 里的补丁上游有没有了。
+- `mesa/lavapipe.bst` 由 `.github/workflows/lavapipe.yml` 独立构建，仅用于云端 `device-smoke` CI，**不进 `runtime.bst`**（正式设备端 runtime 只带 Turnip，D4）。
 - DXVK、vkd3d-proton 的 64 位文件现在是 ARM64EC 而不是 Proton tag 的 ARM64X（要 Valve 打过补丁的 llvm-mingw，见 README）。
 - Release 出来后，在 `amphora-steam` 的 `sdk/src/main/assets/amphora/recipe.json` 按 `runtime.env` 更新配方。
 
