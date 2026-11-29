@@ -11,10 +11,10 @@ description: |
   stable release.
 
   patches/gralloc-fallback-qcom-ubwc-without-gmsm.patch: Qualcomm's current
-  gralloc no longer writes the 'gmsm' magic the fallback gralloc reader
-  looks for, so the UBWC flag of an imported AHardwareBuffer was never
-  read and the swapchain's buffers got the wrong layout. Carried from
-  WinNative-Emu/Drivers (fix_gralloc_flushall.py); not upstream.
+  gralloc / snapalloc no longer writes the legacy 'gmsm' magic at int[0];
+  instead int[0] is 0, int[1] is the HAL pixel format, and int[2] holds the
+  private flags (0x08000000 = UBWC). Reads int[1] when 'gmsm' is present and
+  int[2] otherwise so both linear and UBWC swapchains get the right modifier.
 
   The artifact is /opt/turnip/lib/libvulkan_freedreno.so, unstripped.
 

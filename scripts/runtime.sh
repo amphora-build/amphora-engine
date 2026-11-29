@@ -67,6 +67,8 @@ cp -a "$DXVK_ROOT/lib/wine/dxvk" "$VKD3D_ROOT/lib/wine/vkd3d-proton" "$STAGE/lib
 cp "$TURNIP_ROOT/lib/libvulkan_freedreno.so" "$STAGE/lib/libvulkan_freedreno.so"
 # Proton's FEX_Config.json at the tag the Wine follows: FEX's global defaults.
 # The SDK points FEX_APP_CONFIG_LOCATION here; per-game values go in FEX_APP_CONFIG.
+# AppOverrides disables X87ReducedPrecision only for installers (Inno Setup's *.tmp
+# child processes and setup/unins/install executables) so games keep full speed.
 mkdir -p "$STAGE/share/fex-emu"
 cat > "$STAGE/share/fex-emu/Config.json" <<'JSON'
 {
@@ -76,9 +78,22 @@ cat > "$STAGE/share/fex-emu/Config.json" <<'JSON'
         "TSOEnabled": "1",
         "VectorTSOEnabled": "0",
         "MemcpySetTSOEnabled": "0",
-        "HalfBarrierTSOEnabled":"1",
+        "HalfBarrierTSOEnabled": "1",
         "MaxInst": "500",
         "Multiblock": "1"
+    },
+    "AppOverrides": {
+        "*.tmp": { "X87ReducedPrecision": "0" },
+        "*.TMP": { "X87ReducedPrecision": "0" },
+        "setup*.exe": { "X87ReducedPrecision": "0" },
+        "Setup*.exe": { "X87ReducedPrecision": "0" },
+        "SETUP*.EXE": { "X87ReducedPrecision": "0" },
+        "unins*.exe": { "X87ReducedPrecision": "0" },
+        "Unins*.exe": { "X87ReducedPrecision": "0" },
+        "UNINS*.EXE": { "X87ReducedPrecision": "0" },
+        "*install*.exe": { "X87ReducedPrecision": "0" },
+        "*Install*.exe": { "X87ReducedPrecision": "0" },
+        "*INSTALL*.EXE": { "X87ReducedPrecision": "0" }
     }
 }
 JSON
