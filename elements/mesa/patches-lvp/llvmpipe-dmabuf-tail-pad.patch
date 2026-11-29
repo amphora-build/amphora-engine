@@ -1,0 +1,91 @@
+From: Amphora <amphora@users.noreply.github.com>
+Subject: [PATCH] llvmpipe: pad imported dmabuf CPU mapping with anonymous tail pages
+
+llvmpipe's unswizzled 4x4 rasterizer block load/store (load_unswizzled_block /
+store_unswizzled_block in lp_state_fs.c) unconditionally reads and writes
+LP_RASTER_BLOCK_SIZE (4) rows per block. Internal textures pad height0 up to a
+multiple of 4 in llvmpipe_texture_layout(), but external linear Android
+HardwareBuffer / dmabuf images imported via WINSYS_HANDLE_TYPE_UNBACKED can
+have heights that are not a multiple of 4 (e.g. 632x446, 446 % 4 == 2) whose
+backing gralloc buffer has less than 2-3 rows of page-tail slack.
+
+When rendering the bottom 4x4 strip of such an imported surface, the 4th row
+load/store (base + 3 * stride) crosses the end of the dmabuf mapping into the
+adjacent VMA — silently touching neighboring memory or raising SIGSEGV when
+the next page is unmapped or a PROT_NONE guard page.
+
+Reserve 128 KiB of writable anonymous tail slack (covering 3 rows well past
+4K RGBA16F) and MAP_FIXED the dmabuf onto the front of the reservation so
+out-of-bounds bottom-strip accesses remain isolated and cannot fault or
+corrupt adjacent mappings, while keeping alloc->size equal to the true dmabuf
+size reported to Vulkan.
+---
+--- a/src/gallium/drivers/llvmpipe/lp_texture.h
++++ b/src/gallium/drivers/llvmpipe/lp_texture.h
+@@ -136,6 +136,7 @@ struct llvmpipe_memory_allocation
+    uint64_t offset;
+    void *cpu_addr;
+    uint64_t size;
++   uint64_t map_size;
+    enum llvmpipe_memory_fd_type type;
+    int mem_fd;
+ };
+--- a/src/gallium/drivers/llvmpipe/lp_texture.c
++++ b/src/gallium/drivers/llvmpipe/lp_texture.c
+@@ -1409,7 +1409,7 @@ static void
+ llvmpipe_dmabuf_free(struct llvmpipe_memory_allocation *alloc)
+ {
+    assert(alloc->cpu_addr != NULL && alloc->fd >= 0);
+-   munmap(alloc->cpu_addr, alloc->size);
++   munmap(alloc->cpu_addr, alloc->map_size ? alloc->map_size : alloc->size);
+    close(alloc->fd);
+    if (alloc->mem_fd >= 0)
+       close(alloc->mem_fd);
+@@ -1419,20 +1419,44 @@ static bool
+ llvmpipe_dmabuf_import(int fd, struct llvmpipe_memory_allocation *alloc)
+ {
+    const off_t size = lseek(fd, 0, SEEK_END);
+-   if (size < 0)
++   if (size <= 0)
+       return false;
+ 
+    lseek(fd, 0, SEEK_SET);
+ 
+-   void *cpu_addr = mmap(0, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+-   if (cpu_addr == MAP_FAILED)
++   uint64_t page_size = 4096;
++   os_get_page_size(&page_size);
++   const uint64_t tail_pad = align64(128 * 1024, page_size);
++   if ((uint64_t)size > UINT64_MAX - tail_pad - page_size)
+       return false;
+ 
++   const uint64_t aligned_size = align64((uint64_t)size, page_size);
++   const uint64_t map_size = aligned_size + tail_pad;
++   uint64_t actual_map_size = map_size;
++
++   void *cpu_addr = mmap(NULL, map_size, PROT_READ | PROT_WRITE,
++                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++   if (cpu_addr != MAP_FAILED) {
++      void *mapped = mmap(cpu_addr, size, PROT_READ | PROT_WRITE,
++                          MAP_SHARED | MAP_FIXED, fd, 0);
++      if (mapped == MAP_FAILED) {
++         munmap(cpu_addr, map_size);
++         cpu_addr = MAP_FAILED;
++      }
++   }
++   if (cpu_addr == MAP_FAILED) {
++      cpu_addr = mmap(0, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++      if (cpu_addr == MAP_FAILED)
++         return false;
++      actual_map_size = size;
++   }
++
+    *alloc = (struct llvmpipe_memory_allocation){
+       .fd = fd,
+       .offset = 0,
+       .cpu_addr = cpu_addr,
+       .size = size,
++      .map_size = actual_map_size,
+       .type = LLVMPIPE_MEMORY_FD_TYPE_DMA_BUF,
+       .mem_fd = -1,
+    };
