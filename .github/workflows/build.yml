@@ -47,7 +47,7 @@ permissions:
 # Snapshots are immutable and cannot be merged; serialize runs on the same ref
 # so every main build restores and extends the latest one.
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-runtime-${{ github.ref }}
   cancel-in-progress: false
 
 env:
