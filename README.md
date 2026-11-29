@@ -21,11 +21,12 @@ Amphora 引擎设备端运行时的构建项目：从源码构建 Wine（Valve P
 ## 元素
 
 ```text
-runtime.bst                 打包、strip、校验、写 manifest（scripts/runtime.sh）
-├── wine/wine.bst           Wine 本体（scripts/wine.sh），产物是未 strip 的 /opt/wine
+runtime.bst                 打包、strip、H6 平台库碰撞检查（scripts/android-system-libs.txt）、校验、写 manifest（scripts/runtime.sh）
+├── wine/wine.bst           Wine 本体（scripts/wine.sh），产物是未 strip 的 /opt/wine；含 wineaaudio.drv 与 Android fsync（D16）
 │   ├── wine/script.bst     scripts/wine.sh（单独成元素）
 │   ├── wine/host-freetype  构建期工具 sfnt2fon 用的宿主 FreeType
-│   ├── libs/freetype.bst   目标 FreeType（Wine 只链它）
+│   ├── libs/freetype.bst   目标 FreeType
+│   ├── libs/gnutls.bst     目标 GnuTLS 3.8.11（依赖 libs/nettle.bst → libs/gmp.bst；供 bcrypt / secur32 TLS）
 │   └── tools/ccache.bst    ccache 和 ccache-cas：单次编译缓存（docs/CACHE.md）
 ├── fex/fex.bst             FEX 的 Wine 模块（scripts/fex.sh），产物是 /opt/fex；
 │                           fex/patches/：unix 库在 Bionic 上没有 librt 和 shm_open
@@ -34,7 +35,10 @@ runtime.bst                 打包、strip、校验、写 manifest（scripts/run
 │   └── tools/glslang.bst   Proton tag 钉的 glslang（宿主工具），两者编译着色器用
 ├── mesa/turnip.bst         Turnip（scripts/turnip.sh），产物是 /opt/turnip；mesa/patches/
 │   └── mesa/glslang.bst    glslang 16.5.0（宿主工具）：Mesa 要 12.2 以上，Proton 钉的那个太旧
+├── fonts/liberation.bst    Liberation 核心拉丁字体
+├── fonts/noto-cjk.bst      Noto Sans CJK 2.004 静态 10 字面 TrueType TTC（22.95 MiB）
 ├── libs/freetype.bst
+├── libs/gnutls.bst
 └── sdk/toolchain.bst       stack：宿主 SDK + NDK r29 + llvm-mingw（换版本只改这里）
 buildstream-sdk.bst         junction：上面三样和 meson profile
 

@@ -24,12 +24,11 @@
 
 | 组件 | imagefs 里的 | 什么时候 | 要改的 |
 |---|---|---|---|
-| gnutls ← nettle ← gmp | `crypto/*` | 现在就缺（`bcrypt` 报 no encryption support） | API 30；Wine 去掉 `--without-gnutls` |
+| gnutls ← nettle ← gmp | `crypto/*` | **已搬（`2026.11-m3.4`）**：`libs/{gmp,nettle,gnutls}.bst` | API 30、16 KB 页对齐、`--without-zlib --disable-cxx`；Wine 启用 `--with-gnutls` 且通过 H6 碰撞检查 |
 | zlib、zstd、brotli、libpng、libffi、libexpat、pcre2、libiconv、glib | `compress/*`、`text/*` | 跟着 GStreamer / fontconfig 一起 | 只搬依赖链上真用到的 |
 | GStreamer、gst-plugins-base | `media/*` | 媒体解码（贴近 Proton 的 winegstreamer） | 插件集合按 Proton 定，不止 base |
-| fontconfig | `text/fontconfig.bst` | 需要找系统字体时；Wine 现在 `--without-fontconfig` | 可能用不上 |
-| SDL2 | `media/sdl2.bst` | 手柄方案定了以后（winebus） | 输入可能改由宿主转发，到时再定 |
-| 音频 | `audio/alsa-lib.bst`、`alsa-android-aserver.bst` | 音频方案定了以后 | 新设计倾向宿主侧 AAudio，ALSA 不一定要 |
+| fontconfig | `text/fontconfig.bst` | 需要找系统字体时；Wine 现在 `--without-fontconfig` | 可能用不上（已内置 Liberation + 静态 Noto CJK TTC） |
+| SDL2 | `media/sdl2.bst` | 手柄方案拍板后确认（大概率不搬） | 候选方案倾向在 `winebus.sys` 直接加 `bus_android.c` 经宿主转发，不走假 SDL2 |
 | DXVK | `l1/dxvk-wcp.bst`、`ci/dxvk/` | **已搬（M3）**：`dxvk/dxvk.bst` | ARM64EC + i386（ARM64X 要 Valve 的 llvm-mingw，见 README）；版本按 Proton tag（`a78a467`）；不带 gplasync，也不带 Sarek；不打 WCP |
 | vkd3d-proton | `l1/vkd3d-wcp.bst`、`ci/vkd3d/` | **已搬（M3）**：`vkd3d-proton/vkd3d-proton.bst` | 同上（`cae2e00`） |
 | glslang（宿主） | `host/glslang.bst` | **已搬（M3）**：`tools/glslang.bst`（Proton 钉的版本，从源码）、`mesa/glslang.bst`（Mesa 要更新的） | 不再用发布的二进制 |
@@ -48,5 +47,6 @@
 | `x11/*` | 没有 X，出画走 wineandroid.drv |
 | `android/*`（sysvshm、shmem、spawn、sysv-semaphore、libcxx-shared） | 给旧 rootfs 里的程序补 libc 缺口；新 Wine 没用到。哪个库真要了再说 |
 | `imagefs/*`、`tests/*`、`recipes/`、`sync-arch-elements.py` | rootfs 打包和双 ABI 同步 |
-| `ci/gate`、`ci/publish`、`ci/verify`、`.github/actions/bump-manifest`、8 条构建 workflow | WCP 发布链；本仓库的发布等 runtime 格式和 content_manifest 的新格式定了再写 |
+| `audio/alsa-lib.bst`、`alsa-android-aserver.bst` | 已落地 Wine 原生 `wineaaudio.drv`（AAudio 回调模式），无 PulseAudio daemon、无 ALSA 中间层 |
+| `ci/gate`、`ci/publish`、`ci/verify`、`.github/actions/bump-manifest`、8 条构建 workflow | WCP 发布链；本仓库已改为 `.github/workflows/build.yml`（main 上发 runtime Release）与 `lavapipe.yml`（独立构建云端 CI 软渲染） |
 | `vendor/winlator-bionic`、`crypto/openssl.bst` | 旧产品专用 |
