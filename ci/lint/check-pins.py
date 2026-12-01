@@ -89,16 +89,17 @@ def main() -> int:
     if turnip_tar["url"] != f"mesa:mesa-{mesa}.tar.xz":
         errors.append(f"mesa/turnip.bst: source {turnip_tar['url']} is not Mesa {mesa}")
 
-    lavapipe = load("elements/mesa/lavapipe.bst")
-    lvp_mesa = lavapipe["environment"]["MESA_VERSION"]
-    lvp_tar = next(s for s in lavapipe["sources"] if s.get("kind") == "tar")
-    if lvp_tar["url"] != f"mesa:mesa-{lvp_mesa}.tar.xz":
-        errors.append(f"mesa/lavapipe.bst: source {lvp_tar['url']} is not Mesa {lvp_mesa}")
-    if lvp_mesa != mesa or lvp_tar["ref"] != turnip_tar["ref"]:
-        errors.append(
-            f"mesa/lavapipe.bst (Mesa {lvp_mesa}, {lvp_tar['ref'][:12]}) != "
-            f"mesa/turnip.bst (Mesa {mesa}, {turnip_tar['ref'][:12]})"
-        )
+    for rel in ("elements/mesa/lavapipe.bst", "elements/mesa/wgl.bst"):
+        other = load(rel)
+        other_mesa = other["environment"]["MESA_VERSION"]
+        other_tar = next(s for s in other["sources"] if s.get("kind") == "tar")
+        if other_tar["url"] != f"mesa:mesa-{other_mesa}.tar.xz":
+            errors.append(f"{rel}: source {other_tar['url']} is not Mesa {other_mesa}")
+        if other_mesa != mesa or other_tar["ref"] != turnip_tar["ref"]:
+            errors.append(
+                f"{rel} (Mesa {other_mesa}, {other_tar['ref'][:12]}) != "
+                f"mesa/turnip.bst (Mesa {mesa}, {turnip_tar['ref'][:12]})"
+            )
 
     fonts = load("elements/fonts/liberation.bst")
     fonts_ver = str(fonts["environment"]["FONTS_VERSION"])

@@ -20,6 +20,8 @@ depends:
   type: build
 - filename: mesa/turnip.bst
   type: build
+- filename: mesa/wgl.bst
+  type: build
 - filename: fonts/liberation.bst
   type: build
 - filename: fonts/noto-cjk.bst
@@ -51,6 +53,7 @@ environment:
   DXVK_ROOT: /opt/dxvk
   VKD3D_ROOT: /opt/vkd3d-proton
   TURNIP_ROOT: /opt/turnip
+  MESA_WGL_ROOT: /opt/mesa-wgl
   FONTS_ROOT: /opt/fonts
   OUTPUT_DIR: "%{install-root}/artifacts"
   # Must match the git source ref of wine/wine.bst (BuildStream strips .git,

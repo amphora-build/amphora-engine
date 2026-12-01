@@ -33,7 +33,7 @@
 | vkd3d-proton | `l1/vkd3d-wcp.bst`、`ci/vkd3d/` | **已搬（M3）**：`vkd3d-proton/vkd3d-proton.bst` | 同上（`cae2e00`） |
 | glslang（宿主） | `host/glslang.bst` | **已搬（M3）**：`tools/glslang.bst`（Proton 钉的版本，从源码）、`mesa/glslang.bst`（Mesa 要更新的） | 不再用发布的二进制 |
 | Turnip | `l1/turnip.bst`（`wip/turnip-build` 分支） | **已搬（M3）**：`mesa/turnip.bst` | 不打 adrenotools 包：Wine 的显示驱动直接打开这个 HAL 模块。Mesa 26.3.1 已带 MR 44838，只剩 gralloc 一个补丁 |
-| Mesa WGL（Zink） | `l1/mesa-wgl.bst`、`ci/mesa-wgl/` | OpenGL 要做的时候 | 改成 arm64ec + i386 PE |
+| Mesa WGL（Zink） | `l1/mesa-wgl.bst`、`ci/mesa-wgl/` | **已搬（`2026.11-m3.10`）**：`mesa/wgl.bst` | arm64ec + i386 PE（`lib/wine/mesa-wgl`），补 llvm-mingw `__arm64ec__` 架构识别与 WGL RGBA8 优先像素格式以匹配 Android AHB 交换链 |
 
 ## 不搬
 

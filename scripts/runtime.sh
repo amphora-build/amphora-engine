@@ -40,7 +40,7 @@
 # through /system/bin/linker64.
 set -euo pipefail
 
-: "${WINE_ROOT:?}" "${FEX_ROOT:?}" "${DXVK_ROOT:?}" "${VKD3D_ROOT:?}" "${TURNIP_ROOT:?}" "${FONTS_ROOT:?}" "${TARGET_SYSROOT:?}" "${OUTPUT_DIR:?}" "${ANDROID_NDK_HOME:?}" "${LLVM_MINGW_ROOT:?}"
+: "${WINE_ROOT:?}" "${FEX_ROOT:?}" "${DXVK_ROOT:?}" "${VKD3D_ROOT:?}" "${TURNIP_ROOT:?}" "${MESA_WGL_ROOT:?}" "${FONTS_ROOT:?}" "${TARGET_SYSROOT:?}" "${OUTPUT_DIR:?}" "${ANDROID_NDK_HOME:?}" "${LLVM_MINGW_ROOT:?}"
 : "${WINE_COMMIT:?}" "${WINE_UPSTREAM_TAG:?}" "${TARGET_TRIPLE:?}"
 # Everything in the archive is built for this API level, so it is the floor.
 min_sdk="${TARGET_TRIPLE##*android}"
@@ -63,7 +63,7 @@ for f in lib/wine/aarch64-windows/libarm64ecfex.dll lib/wine/aarch64-windows/lib
          lib/wine/aarch64-unix/libarm64ecfex.so lib/wine/aarch64-unix/libwow64fex.so; do
   cp "$FEX_ROOT/$f" "$STAGE/$f"
 done
-cp -a "$DXVK_ROOT/lib/wine/dxvk" "$VKD3D_ROOT/lib/wine/vkd3d-proton" "$STAGE/lib/wine/"
+cp -a "$DXVK_ROOT/lib/wine/dxvk" "$VKD3D_ROOT/lib/wine/vkd3d-proton" "$MESA_WGL_ROOT/lib/wine/mesa-wgl" "$STAGE/lib/wine/"
 cp "$TURNIP_ROOT/lib/libvulkan_freedreno.so" "$STAGE/lib/libvulkan_freedreno.so"
 # Proton's FEX_Config.json at the tag the Wine follows: FEX's global defaults.
 # The SDK points FEX_APP_CONFIG_LOCATION here; per-game values go in FEX_APP_CONFIG.
@@ -263,6 +263,9 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 . "$TURNIP_ROOT/amphora-turnip.env"
 : "${MESA_VERSION:?amphora-turnip.env has no MESA_VERSION}" "${MESA_PATCHES:?amphora-turnip.env has no MESA_PATCHES}"
 # shellcheck source=/dev/null
+. "$MESA_WGL_ROOT/amphora-mesa-wgl.env"
+: "${MESA_WGL_VERSION:?amphora-mesa-wgl.env has no MESA_WGL_VERSION}" "${MESA_WGL_SCRIPT:?amphora-mesa-wgl.env has no MESA_WGL_SCRIPT}"
+# shellcheck source=/dev/null
 . "$FONTS_ROOT/amphora-fonts.env"
 : "${FONTS_VERSION:?amphora-fonts.env has no FONTS_VERSION}" "${FONTS_HASH:?amphora-fonts.env has no FONTS_HASH}"
 # shellcheck source=/dev/null
@@ -271,8 +274,8 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 # A release is named after its archive and recipes pin it by name and hash, so
 # the name must change with anything that changes the content.
 syslibs_hash="$( ( cd "$STAGE/lib" && LC_ALL=C sha256sum "${syslibs[@]}" ) | sha256sum | cut -c1-8 )"
-graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\n' \
-  "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" \
+graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nmesa-wgl=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\n' \
+  "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" "$MESA_WGL_VERSION" "$MESA_WGL_SCRIPT" \
   "$FONTS_VERSION" "$FONTS_HASH" "$CJK_FONTS_VERSION" "$CJK_FONTS_HASH" "$syslibs_hash" |
   sha256sum | cut -c1-8)"
 name="amphora-wine-${version}-${commit12}-fex-$(printf '%s' "$FEX_COMMIT" | cut -c1-7)-gfx-${graphics}"
@@ -315,7 +318,11 @@ cat > "$STAGE/amphora-runtime.json" <<JSON
   },
   "mesa": {
     "version": "$MESA_VERSION",
-    "vulkanDriver": "lib/libvulkan_freedreno.so"
+    "vulkanDriver": "lib/libvulkan_freedreno.so",
+    "wgl": {
+      "dir": "lib/wine/mesa-wgl",
+      "dlls": [$(dll_names "$STAGE/lib/wine/mesa-wgl")]
+    }
   },
   "loader": "lib/wine/aarch64-unix/wine",
   "server": "bin/wineserver",

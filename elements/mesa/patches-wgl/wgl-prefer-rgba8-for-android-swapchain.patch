@@ -1,0 +1,17 @@
+--- a/src/gallium/frontends/wgl/stw_pixelformat.c
++++ b/src/gallium/frontends/wgl/stw_pixelformat.c
+@@ -72,10 +72,12 @@
+ static const struct stw_pf_color_info
+ stw_pf_color[] = {
+    /* no-alpha */
++   { PIPE_FORMAT_R8G8B8X8_UNORM,     { 8,  8,  8,  0}, { 0,  8, 16,  0} },
+    { PIPE_FORMAT_B8G8R8X8_UNORM,     { 8,  8,  8,  0}, {16,  8,  0,  0} },
+    { PIPE_FORMAT_X8R8G8B8_UNORM,     { 8,  8,  8,  0}, { 8, 16, 24,  0} },
+    /* alpha */
++   { PIPE_FORMAT_R8G8B8A8_UNORM,     { 8,  8,  8,  8}, { 0,  8, 16, 24} },
+    { PIPE_FORMAT_B8G8R8A8_UNORM,     { 8,  8,  8,  8}, {16,  8,  0, 24} },
+    { PIPE_FORMAT_A8R8G8B8_UNORM,     { 8,  8,  8,  8}, { 8, 16, 24,  0} },
+    /* HDR bit depths */
+    { PIPE_FORMAT_R16G16B16A16_FLOAT, {16, 16, 16, 16}, { 0, 16, 32, 48 }},
+    { PIPE_FORMAT_R10G10B10A2_UNORM,  {10, 10, 10,  2}, { 0, 10, 20, 30} },
+};
