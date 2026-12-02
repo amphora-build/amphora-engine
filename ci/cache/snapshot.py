@@ -71,6 +71,8 @@ def link(src: Path, dst: Path, replace: bool = False) -> bool:
 
 def tree(d: re_pb2.Digest, out: dict[str, int]) -> bool:
     """Add a Directory and everything under it; False if any part is missing."""
+    if not d.hash or d.hash == EMPTY:
+        return True
     p = obj(CAS, d.hash)
     if not p.exists():
         return False
@@ -79,6 +81,8 @@ def tree(d: re_pb2.Digest, out: dict[str, int]) -> bool:
     node.ParseFromString(p.read_bytes())
     ok = True
     for f in node.files:
+        if not f.digest.hash or f.digest.hash == EMPTY:
+            continue
         out[f.digest.hash] = f.digest.size_bytes
         ok &= obj(CAS, f.digest.hash).exists()
     for sub in node.directories:
@@ -131,17 +135,21 @@ def project_name() -> str:
     raise SystemExit("project.conf has no name")
 
 
-def export_artifacts(dest: Path, target: str, seen: dict[str, int]) -> tuple[int, int]:
+def export_artifacts(dest: Path, elements: list[tuple[str, str]], seen: dict[str, int]) -> tuple[int, int]:
     project = project_name()
     kept = missing = 0
-    for name, key in project_elements(target):
+    for name, key in elements:
         el_dir = REFS / project / os.path.splitext(name.replace("/", "-"))[0]
         ref = el_dir / key
         if not ref.exists():
             missing += 1
             continue
         art = artifact_pb2.Artifact()
-        art.ParseFromString(ref.read_bytes())
+        try:
+            art.ParseFromString(ref.read_bytes())
+        except DecodeError:
+            missing += 1
+            continue
         # A failed build is cached too; carried over, it would stop the next
         # run at the same key from retrying (build.retry-failed is off).
         if not art.build_success:
@@ -177,7 +185,11 @@ def ccache_entries():
     if not AC.is_dir():
         return
     for sub in sorted(AC.iterdir()):
+        if not sub.is_dir():
+            continue
         for f in sorted(sub.iterdir()):
+            if not f.is_file():
+                continue
             r = re_pb2.ActionResult()
             try:
                 r.ParseFromString(f.read_bytes())
@@ -201,13 +213,16 @@ def export_ccache(dest: Path, seen: dict[str, int]) -> list[str]:
         if p.exists():
             blobs[action] = p.stat().st_size
             a = re_pb2.Action()
-            a.ParseFromString(p.read_bytes())
-            c = obj(CAS, a.command_digest.hash)
-            if c.exists():
-                blobs[a.command_digest.hash] = a.command_digest.size_bytes
-                cmd = re_pb2.Command()
-                cmd.ParseFromString(c.read_bytes())
-                name = " ".join(cmd.arguments[1:]) or name
+            try:
+                a.ParseFromString(p.read_bytes())
+                c = obj(CAS, a.command_digest.hash)
+                if c.exists():
+                    blobs[a.command_digest.hash] = a.command_digest.size_bytes
+                    cmd = re_pb2.Command()
+                    cmd.ParseFromString(c.read_bytes())
+                    name = " ".join(cmd.arguments[1:]) or name
+            except DecodeError:
+                pass
         for h, size in blobs.items():
             link(obj(CAS, h), obj(dest / "cas", h))
             seen[h] = size
@@ -224,13 +239,15 @@ def export(dest: Path, target: str) -> None:
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
     seen: dict[str, int] = {}
-    arts, art_missing = export_artifacts(dest, target, seen)
+    elements = project_elements(target)
+    arts, art_missing = export_artifacts(dest, elements, seen)
     if arts == 0:
         # Shown as an annotation on GitHub. Most likely a BuildStream upgrade
         # changed the ref layout or the Artifact proto this script reads.
         print("::warning::snapshot: no element artifacts exported; check ci/cache/snapshot.py against this BuildStream")
     art_size = sum(seen.values())
-    caches = export_ccache(dest, seen)
+    has_ccache = any(name == "tools/ccache.bst" for name, _ in elements)
+    caches = export_ccache(dest, seen) if has_ccache else []
     print(
         f"snapshot: {arts} artifacts ({art_size / 2**30:.2f} GiB"
         + (f", {art_missing} not cached" if art_missing else "")
@@ -250,8 +267,11 @@ def import_(src: Path) -> None:
         if not root.is_dir():
             continue
         for sub in root.iterdir():
+            if not sub.is_dir():
+                continue
             for f in sub.iterdir():
-                n += link(f, dst / sub.name / f.name, replace)
+                if f.is_file():
+                    n += link(f, dst / sub.name / f.name, replace)
     refs = 0
     if (src / "refs").is_dir():
         for f in (src / "refs").rglob("*"):

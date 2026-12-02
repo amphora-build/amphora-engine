@@ -13,8 +13,15 @@ on:
     - "elements/mesa/glslang.bst"
     - "elements/libs/llvm.bst"
     - "elements/libs/libdrm.bst"
+    - "elements/sdk/toolchain.bst"
+    - "elements/buildstream-sdk.bst"
     - "scripts/lavapipe.sh"
     - "scripts/llvm.sh"
+    - "ci/cache/**"
+    - "ci/setup/**"
+    - "project.conf"
+    - "bst"
+    - ".github/actions/setup-buildstream/**"
     - ".github/workflows/lavapipe.yml"
   pull_request:
     paths:
@@ -23,8 +30,15 @@ on:
     - "elements/mesa/glslang.bst"
     - "elements/libs/llvm.bst"
     - "elements/libs/libdrm.bst"
+    - "elements/sdk/toolchain.bst"
+    - "elements/buildstream-sdk.bst"
     - "scripts/lavapipe.sh"
     - "scripts/llvm.sh"
+    - "ci/cache/**"
+    - "ci/setup/**"
+    - "project.conf"
+    - "bst"
+    - ".github/actions/setup-buildstream/**"
     - ".github/workflows/lavapipe.yml"
   workflow_dispatch:
   # Keep the LLVM 20.1.8 snapshot cache alive past GitHub's 7-day eviction.
@@ -99,14 +113,20 @@ jobs:
 
     - name: Keep only the newest snapshot
       if: steps.build.outcome == 'success' && steps.save.outcome == 'success'
+      continue-on-error: true
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
+        KEEP_KEY: ${{ steps.export.outputs.key }}
       run: |
-        gh cache list --ref refs/heads/main --key "$SNAPSHOT_PREFIX" --limit 100 \
-            --json id,createdAt --jq 'sort_by(.createdAt) | reverse | .[1:][]?.id' |
+        caches="$(gh cache list --ref refs/heads/main --key "$SNAPSHOT_PREFIX" --limit 100 --json id,key)"
+        if ! echo "$caches" | jq -e --arg keep "$KEEP_KEY" 'any(.[]; .key == $keep)' >/dev/null; then
+          echo "Saved snapshot $KEEP_KEY not yet visible in cache list; skipping prune."
+          exit 0
+        fi
+        echo "$caches" | jq -r --arg keep "$KEEP_KEY" '.[] | select(.key != $keep) | .id' |
           while read -r id; do
-            [ -n "$id" ] && gh api --method DELETE "repos/$GH_REPO/actions/caches/$id"
+            [ -n "$id" ] && gh api --method DELETE "repos/$GH_REPO/actions/caches/$id" || true
           done
 
     - name: Upload Lavapipe artifact

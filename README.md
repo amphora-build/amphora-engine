@@ -22,11 +22,12 @@ Amphora 引擎设备端运行时的构建项目：从源码构建 Wine（Valve P
 
 ```text
 runtime.bst                 打包、strip、H6 平台库碰撞检查（scripts/android-system-libs.txt）、校验、写 manifest（scripts/runtime.sh）
-├── wine/wine.bst           Wine 本体（scripts/wine.sh），产物是未 strip 的 /opt/wine；含 wineaaudio.drv 与 Android fsync（D16）
+├── wine/wine.bst           Wine 本体（scripts/wine.sh），产物是未 strip 的 /opt/wine；含 wineaaudio.drv、Android fsync（D16）、winegstreamer/winedmo
 │   ├── wine/script.bst     scripts/wine.sh（单独成元素）
 │   ├── wine/host-freetype  构建期工具 sfnt2fon 用的宿主 FreeType
 │   ├── libs/freetype.bst   目标 FreeType
 │   ├── libs/gnutls.bst     目标 GnuTLS 3.8.11（依赖 libs/nettle.bst → libs/gmp.bst；供 bcrypt / secur32 TLS）
+│   ├── libs/media.bst      媒体栈：GLib 2.82.4 + LGPL FFmpeg 7.1.1（含静态 NEON dav1d）+ GStreamer 1.26.1（core/base/good/bad/ugly/libav）
 │   └── tools/ccache.bst    ccache 和 ccache-cas：单次编译缓存（docs/CACHE.md）
 ├── fex/fex.bst             FEX 的 Wine 模块（scripts/fex.sh），产物是 /opt/fex；
 │                           fex/patches/：unix 库在 Bionic 上没有 librt 和 shm_open
@@ -35,10 +36,12 @@ runtime.bst                 打包、strip、H6 平台库碰撞检查（scripts/
 │   └── tools/glslang.bst   Proton tag 钉的 glslang（宿主工具），两者编译着色器用
 ├── mesa/turnip.bst         Turnip（scripts/turnip.sh），产物是 /opt/turnip；mesa/patches/
 │   └── mesa/glslang.bst    glslang 16.5.0（宿主工具）：Mesa 要 12.2 以上，Proton 钉的那个太旧
+├── mesa/wgl.bst            Mesa WGL / Zink 桌面 OpenGL（scripts/mesa-wgl.sh；ARM64EC + i386 PE `opengl32.dll` + `libgallium_wgl.dll`）
 ├── fonts/liberation.bst    Liberation 核心拉丁字体
-├── fonts/noto-cjk.bst      Noto Sans CJK 2.004 静态 10 字面 TrueType TTC（22.95 MiB）
+├── fonts/noto-cjk.bst      Noto Sans CJK 2.004 静态 10 字面 TrueType TTC（22.95 MiB，对齐微软雅黑纵向度量）
 ├── libs/freetype.bst
 ├── libs/gnutls.bst
+├── libs/media.bst
 └── sdk/toolchain.bst       stack：宿主 SDK + NDK r29 + llvm-mingw（换版本只改这里）
 buildstream-sdk.bst         junction：上面三样和 meson profile
 
@@ -47,6 +50,8 @@ mesa/lavapipe.bst           独立 CI 目标（不进 runtime.bst，D4）：云�
 ├── libs/llvm.bst           静态 Android aarch64 LLVM 20.1.8（scripts/llvm.sh）
 └── libs/libdrm.bst         最小静态 libdrm（只为开启 dmabuf / AHB 导入）
 ```
+
+> CI 分流（`.github/workflows/build.yml`）：`pull_request`、定时保活与日常小构建跑免费 `ubuntu-24.04`；`main` 上的重型组件变更（`fex`/`dxvk`/`vkd3d-proton`/`mesa`/`libs`/`sdk`/`tools`/`scripts/{fex,d3d,turnip,mesa-wgl,wine}.sh`/`project.conf` 或 commit 带 `[gcp]`）自动开机 22 核 GCP Spot 自建 runner `amphora-builder`（Spot 缺货自动回退 `ubuntu-24.04`，编完回写 GitHub 热缓存并空闲 15 分钟自动关机）。
 
 新库放 `libs/`，按里程碑加，跟着第一个用到它的元素进来（`project.conf` 的 alias 也一样）。
 

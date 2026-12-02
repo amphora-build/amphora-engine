@@ -56,12 +56,16 @@ environment:
   GMP_CFLAGS: "-I/opt/android-sysroot/usr/include"
   GMP_LIBS: "-L/opt/android-sysroot/usr/lib -lgmp"
   gl_cv_func_fmemopen_works: "yes"
+  JOBS: "%{max-jobs}"
+
+environment-nocache:
+- JOBS
 
 config:
   build-commands:
   - |
-    make -j%{max-jobs} -C gl
-    make -j%{max-jobs} -C lib
+    make -j"$JOBS" -C gl
+    make -j"$JOBS" -C lib
   install-commands:
   - |
     make -C lib DESTDIR="%{install-root}" install

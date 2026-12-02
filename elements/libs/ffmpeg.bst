@@ -26,6 +26,10 @@ environment:
   PKG_CONFIG_PATH: ""
   PKG_CONFIG_SYSROOT_DIR: /opt/android-sysroot
   PKG_CONFIG_LIBDIR: "/opt/android-sysroot%{prefix}/lib/pkgconfig:/opt/android-sysroot%{prefix}/share/pkgconfig"
+  JOBS: "%{max-jobs}"
+
+environment-nocache:
+- JOBS
 
 config:
   configure-commands:
@@ -77,7 +81,7 @@ config:
       --disable-decoder=vvc
   build-commands:
   - |
-    make -C _build -j"%{max-jobs}"
+    make -C _build -j"$JOBS"
   install-commands:
   - |
     make -C _build DESTDIR="%{install-root}" install

@@ -71,6 +71,9 @@ env:
   # Bump to drop every snapshot (e.g. after a layout change in ci/cache/snapshot.py).
   SNAPSHOT_PREFIX: bst-v3-
   SNAPSHOT_DIR: ~/.cache/amphora-snapshot
+  GCP_BUILDER_PROJECT: project-3571a829-3108-4d00-8c3
+  GCP_BUILDER_ZONE: us-central1-a
+  GCP_BUILDER_INSTANCE: amphora-builder
 
 jobs:
   plan:
@@ -88,7 +91,7 @@ jobs:
         github.event_name != 'pull_request' &&
         github.event_name != 'schedule'
       with:
-        fetch-depth: 20
+        fetch-depth: 50
 
     - name: Route and start amphora-builder when needed
       id: route
@@ -138,7 +141,7 @@ jobs:
                 changed="$(git diff --name-only "$base"..HEAD)"
                 echo "Changed files ($base..HEAD):"
                 echo "$changed"
-                if echo "$changed" | grep -Eq '^(elements/(fex|dxvk|vkd3d-proton|mesa|libs|sdk|tools)/|buildstream-sdk\.bst|project\.conf)'; then
+                if echo "$changed" | grep -Eq '^(elements/(fex|dxvk|vkd3d-proton|mesa|libs|sdk|tools)/|elements/buildstream-sdk\.bst|scripts/(fex|d3d|turnip|mesa-wgl|wine)\.sh|project\.conf)'; then
                   echo "Heavy component change detected; routing to amphora-builder."
                   want_gcp=true
                 else
@@ -162,14 +165,25 @@ jobs:
         trap 'rm -f "$key_file"' EXIT
         printf '%s' "$GCP_BUILDER_SA_KEY" > "$key_file"
         chmod 600 "$key_file"
-        gcloud auth activate-service-account --key-file="$key_file" --quiet
+        if ! gcloud auth activate-service-account --key-file="$key_file" --quiet; then
+          echo "::warning::Failed to authenticate GCP_BUILDER_SA_KEY; falling back to ubuntu-24.04."
+          fallback
+        fi
 
-        project="project-3571a829-3108-4d00-8c3"
-        zone="us-central1-a"
-        instance="amphora-builder"
+        project="$GCP_BUILDER_PROJECT"
+        zone="$GCP_BUILDER_ZONE"
+        instance="$GCP_BUILDER_INSTANCE"
 
         status="$(gcloud compute instances describe "$instance" --project="$project" --zone="$zone" --format='value(status)' || true)"
-        echo "amphora-builder status: ${status:-unknown}"
+        echo "$instance status: ${status:-unknown}"
+        if [ "$status" = "STOPPING" ]; then
+          echo "$instance is currently STOPPING; waiting up to 90s for shutdown to finish..."
+          for _ in $(seq 1 9); do
+            sleep 10
+            status="$(gcloud compute instances describe "$instance" --project="$project" --zone="$zone" --format='value(status)' || true)"
+            [ "$status" != "STOPPING" ] && break
+          done
+        fi
         if [ "$status" != "RUNNING" ]; then
           started=false
           for attempt in 1 2; do
@@ -181,7 +195,7 @@ jobs:
             sleep 10
           done
           if [ "$started" != true ]; then
-            echo "::warning::Could not start amphora-builder; falling back to ubuntu-24.04."
+            echo "::warning::Could not start $instance; falling back to ubuntu-24.04."
             fallback
           fi
           # Give systemd a moment to connect the self-hosted runner service.
@@ -190,7 +204,7 @@ jobs:
 
         echo 'runs-on=["self-hosted","amphora-builder"]' >> "$GITHUB_OUTPUT"
         echo "use-gcp=true" >> "$GITHUB_OUTPUT"
-        echo "Routing build to 22-core self-hosted amphora-builder."
+        echo "Routing build to 22-core self-hosted $instance."
 
   runtime:
     needs: plan
@@ -273,14 +287,20 @@ jobs:
     # after a successful build so a failed run never evicts the last good cache.
     - name: Keep only the newest snapshot
       if: steps.build.outcome == 'success' && steps.save.outcome == 'success'
+      continue-on-error: true
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
+        KEEP_KEY: ${{ steps.export.outputs.key }}
       run: |
-        gh cache list --ref refs/heads/main --key "$SNAPSHOT_PREFIX" --limit 100 \
-            --json id,createdAt --jq 'sort_by(.createdAt) | reverse | .[1:][]?.id' |
+        caches="$(gh cache list --ref refs/heads/main --key "$SNAPSHOT_PREFIX" --limit 100 --json id,key)"
+        if ! echo "$caches" | jq -e --arg keep "$KEEP_KEY" 'any(.[]; .key == $keep)' >/dev/null; then
+          echo "Saved snapshot $KEEP_KEY not yet visible in cache list; skipping prune."
+          exit 0
+        fi
+        echo "$caches" | jq -r --arg keep "$KEEP_KEY" '.[] | select(.key != $keep) | .id' |
           while read -r id; do
-            [ -n "$id" ] && gh api --method DELETE "repos/$GH_REPO/actions/caches/$id"
+            [ -n "$id" ] && gh api --method DELETE "repos/$GH_REPO/actions/caches/$id" || true
           done
 
     # On request only (manual run with upload-cache, or "[upload-cache]" in the

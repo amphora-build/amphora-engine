@@ -193,7 +193,7 @@ install_tree() {
   local root="$INSTALL_ROOT$WGL_PREFIX" dir="lib/wine/mesa-wgl"
   local arch pe want_format dest name found script_hash
 
-  for arch in i386 arm64ec; do
+  for arch in "${ARCHS[@]}"; do
     if [ "$arch" = arm64ec ]; then
       pe=aarch64-windows
       want_format=coff-arm64ec
@@ -204,7 +204,7 @@ install_tree() {
     dest="$root/$dir/$pe"
     mkdir -p "$dest"
     for name in opengl32.dll libgallium_wgl.dll; do
-      found="$(find "$OUT/$arch" -name "$name" -type f | head -n1)"
+      found="$(find "$OUT/$arch" -name "$name" -type f -print -quit)"
       test -n "$found" || { echo "missing $name under $OUT/$arch" >&2; exit 1; }
       llvm-strip --strip-unneeded -o "$dest/$name" "$found"
       chmod 0644 "$dest/$name"

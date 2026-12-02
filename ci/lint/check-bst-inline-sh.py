@@ -54,6 +54,11 @@ def check_element(path: Path, tmpdir: Path) -> list[str]:
     rel = path.relative_to(ROOT)
     for key, commands in command_lists(doc):
         for index, command in enumerate(commands):
+            if "%{max-jobs}" in command:
+                failures.append(
+                    f"{rel}[{key}][{index}]: do not expand %{{max-jobs}} in inline commands "
+                    "(it leaks into BuildStream cache keys); pass JOBS: '%{max-jobs}' in environment + environment-nocache"
+                )
             script = tmpdir / f"{rel.as_posix().replace('/', '__')}.{key}.{index}.sh"
             script.write_text(BST_VAR.sub("BSTVAR", command), encoding="utf-8")
             result = subprocess.run(
@@ -62,8 +67,8 @@ def check_element(path: Path, tmpdir: Path) -> list[str]:
                 text=True,
             )
             if result.returncode != 0:
-                out = result.stdout.replace(str(script), f"{rel}[{key}][{index}]")
-                failures.append(out.rstrip())
+                combined = (result.stdout + result.stderr).replace(str(script), f"{rel}[{key}][{index}]")
+                failures.append(combined.rstrip())
     return failures
 
 

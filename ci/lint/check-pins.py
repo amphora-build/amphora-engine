@@ -113,12 +113,55 @@ def main() -> int:
     if f"/{cjk_commit}/" not in cjk_src:
         errors.append(f"fonts/noto-cjk.bst: source {cjk_src} does not match CJK_FONTS_COMMIT {cjk_commit}")
 
+    # Media stack versions: runtime.bst env must match every GStreamer/FFmpeg element tarball.
+    gst_ver = str(runtime["environment"]["GSTREAMER_VERSION"])
+    for gst_rel in (
+        "elements/libs/gstreamer.bst",
+        "elements/libs/gst-plugins-base.bst",
+        "elements/libs/gst-plugins-good.bst",
+        "elements/libs/gst-plugins-bad.bst",
+        "elements/libs/gst-plugins-ugly.bst",
+        "elements/libs/gst-libav.bst",
+    ):
+        gst_el = load(gst_rel)
+        gst_tar = next(s["url"] for s in gst_el["sources"] if s.get("kind") == "tar")
+        if not gst_tar.endswith(f"-{gst_ver}.tar.xz"):
+            errors.append(f"{gst_rel}: source {gst_tar} does not match runtime.bst GSTREAMER_VERSION {gst_ver}")
+
+    ffmpeg_ver = str(runtime["environment"]["FFMPEG_VERSION"])
+    ffmpeg_el = load("elements/libs/ffmpeg.bst")
+    ffmpeg_tar = next(s["url"] for s in ffmpeg_el["sources"] if s.get("kind") == "tar")
+    if not ffmpeg_tar.endswith(f"/ffmpeg-{ffmpeg_ver}.tar.xz"):
+        errors.append(f"libs/ffmpeg.bst: source {ffmpeg_tar} does not match runtime.bst FFMPEG_VERSION {ffmpeg_ver}")
+
+    # Wine upstream tag vs wine.bst track branch suffix (e.g. experimental-11.0-20261123b <-> amphora/exp-11.0-20261123b).
+    if len(git) == 1:
+        wine_tag = str(runtime["environment"]["WINE_UPSTREAM_TAG"])
+        wine_track = str(git[0].get("track", ""))
+        expected_suffix = wine_tag.removeprefix("experimental-")
+        if not wine_track.endswith(expected_suffix):
+            errors.append(
+                f"Wine tag: runtime.bst WINE_UPSTREAM_TAG {wine_tag} does not match wine/wine.bst track {wine_track}"
+            )
+
+    # Snapshot prefix shared between build.yml and ci/cache/pull-ci.sh.
+    wf_prefix = grab(".github/workflows/build.yml", r"^\s*SNAPSHOT_PREFIX:\s*(\S+)\s*$")
+    pull_prefix = grab("ci/cache/pull-ci.sh", r'key="([A-Za-z0-9_-]+)\$\(')
+    if wf_prefix != pull_prefix:
+        errors.append(f"Snapshot prefix: build.yml {wf_prefix} != ci/cache/pull-ci.sh {pull_prefix}")
+
     conf = load("project.conf")
+    meson_match = re.search(
+        r"meson-aarch64-android(\d+)\.ini", conf["elements"]["meson"]["variables"]["meson-global"]
+    )
+    if not meson_match:
+        errors.append("project.conf: could not parse Android API level from meson-global")
+        meson_api = "unknown"
+    else:
+        meson_api = meson_match.group(1)
     api = {
         "project.conf target-triple": grab("project.conf", r"^\s*target-triple:\s*aarch64-linux-android(\d+)\s*$"),
-        "project.conf meson cross file": re.search(
-            r"meson-aarch64-android(\d+)\.ini", conf["elements"]["meson"]["variables"]["meson-global"]
-        ).group(1),
+        "project.conf meson cross file": meson_api,
     }
     if len(set(api.values())) != 1:
         errors.append("Android API levels differ: " + ", ".join(f"{k}={v}" for k, v in api.items()))
@@ -128,7 +171,7 @@ def main() -> int:
         return 1
     print(
         f"pins consistent (Wine {git[0]['ref'][:12]}, FEX {fex_env['FEX_COMMIT'][:7]}, "
-        f"Mesa {mesa}, API {next(iter(api.values()))})"
+        f"Mesa {mesa}, GSt {gst_ver}, FFmpeg {ffmpeg_ver}, API {next(iter(api.values()))})"
     )
     return 0
 
