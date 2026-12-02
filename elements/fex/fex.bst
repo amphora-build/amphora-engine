@@ -2,8 +2,8 @@ kind: manual
 
 description: |
   FEX, the x86 translator Wine loads on ARM64, at the commit Proton pins for
-  the Wine tag we follow (Proton experimental-11.0-20261027b, submodule FEX:
-  1c4f04b, FEX-2610-101). Nothing newer and no fixes from FEX's main on top:
+  the Wine tag we follow (Proton experimental-11.0-20261123b, submodule FEX:
+  727948a, FEX-2611-79). Nothing newer and no fixes from FEX's main on top:
   what runs here is what runs on Steam, so a problem can be compared with
   one there. A fix goes in as a patch once a test on the device shows the
   problem it fixes.
@@ -21,7 +21,7 @@ sources:
 - kind: git
   url: github:FEX-Emu/FEX.git
   track: main
-  ref: 1c4f04b71a4d33091183fd7e1a2c09e6823d27fd
+  ref: 727948a503f1d90fcfb08c4194a18fdeb3f6a6d0
   # Only what the mingw build compiles; the rest (tests, thunks, the glibc
   # allocator, profilers, disassemblers) is not fetched.
   checkout-submodules: false
@@ -62,8 +62,8 @@ environment:
   # Must match the git source ref (BuildStream strips .git, so the build
   # cannot ask). ci/lint/check-pins.py enforces it. FEX_DESCRIBE is
   # `git describe --abbrev=7` of that commit, what Proton passes to FEX.
-  FEX_COMMIT: 1c4f04b71a4d33091183fd7e1a2c09e6823d27fd
-  FEX_DESCRIBE: FEX-2610-101-g1c4f04b
+  FEX_COMMIT: 727948a503f1d90fcfb08c4194a18fdeb3f6a6d0
+  FEX_DESCRIBE: FEX-2611-79-g727948a
 
 environment-nocache:
 - JOBS

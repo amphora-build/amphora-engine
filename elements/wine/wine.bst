@@ -2,7 +2,7 @@ kind: manual
 
 description: |
   Wine for the Amphora engine: Valve Proton Experimental
-  (experimental-11.0-20261027b, 7b3ceaf8644b) plus Amphora's Android patch
+  (experimental-11.0-20261123b, 4c5e47d409a8) plus Amphora's Android patch
   stack from amphora-dev/proton-wine. Unix side aarch64 Bionic (API 30,
   16 KB pages); PE side aarch64 + arm64ec (ARM64X) + i386.
 
@@ -44,8 +44,8 @@ sandbox:
 sources:
 - kind: git
   url: amphora:proton-wine.git
-  track: amphora/exp-11.0-20261027b
-  ref: 222564058ef4175052ce6aa8cd82a86cc3728293
+  track: amphora/exp-11.0-20261123b
+  ref: 10830a822e2a31b5227e308a0af5314e56872222
   checkout-submodules: false
 
 environment:

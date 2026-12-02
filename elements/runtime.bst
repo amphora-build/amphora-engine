@@ -62,8 +62,8 @@ environment:
   OUTPUT_DIR: "%{install-root}/artifacts"
   # Must match the git source ref of wine/wine.bst (BuildStream strips .git,
   # so the build cannot ask). ci/lint/check-pins.py enforces it.
-  WINE_COMMIT: 222564058ef4175052ce6aa8cd82a86cc3728293
-  WINE_UPSTREAM_TAG: experimental-11.0-20261027b
+  WINE_COMMIT: 10830a822e2a31b5227e308a0af5314e56872222
+  WINE_UPSTREAM_TAG: experimental-11.0-20261123b
   GSTREAMER_VERSION: "1.26.1"
   FFMPEG_VERSION: "7.1.1"
 

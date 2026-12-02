@@ -14,7 +14,7 @@ GH_TOKEN=$(gh auth token) orb -m bst-amd64 bash ci/cache/pull-ci.sh   # 导入 C
 
 ## 改 Wine
 
-Wine 源码在 `../wine-arm64ec`（分支 `amphora/exp-11.0-20261027b`）。日常改动用 `dev/wine.sh`，不用 BuildStream workspace：
+Wine 源码在 `../wine-arm64ec`（分支 `amphora/exp-11.0-20261123b`）。日常改动用 `dev/wine.sh`，不用 BuildStream workspace：
 
 ```bash
 orb -m bst-amd64 dev/wine.sh mark

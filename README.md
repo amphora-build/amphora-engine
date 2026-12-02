@@ -11,11 +11,11 @@ Amphora 引擎设备端运行时的构建项目：从源码构建 Wine（Valve P
 - `amphora-wine-<version>-<commit12>-fex-<FEX commit7>-gfx-<graphics8>.tar.gz`：设备上的 runtime 根目录，带 `amphora-runtime.json`（SDK 安装器读这个）。`<graphics8>` 是 DXVK commit、vkd3d-proton commit、Mesa 版本和补丁合起来的哈希：Release 以归档名命名，配方按名字和 sha256 钉住它，所以内容变了名字就得变
 - 同名 `.sha256`，以及 `runtime.env`（名字、sha256、大小，给 CI 和 manifest 用）
 
-目标统一：aarch64 Bionic，**API 30**，16 KB 页；Wine 的 PE 侧是 ARM64X（aarch64 + arm64ec）+ i386。FEX 用 Proton tag 里钉的提交（`1c4f04b`，FEX-2610-101），不用更新的发布版，也不另带上游的修复：跑的和 Steam 上的是同一份，出了问题才能直接对照；要带哪个修复，等设备上测到它修的问题再加。和 Proton 一样构建 `libarm64ecfex.dll`（64 位 x86）、`libwow64fex.dll`（32 位 x86）和它们的 unix 库，放在 Wine 的模块旁边；配置默认值是 Proton 的 `FEX_Config.json`（`share/fex-emu/Config.json`）。
+目标统一：aarch64 Bionic，**API 30**，16 KB 页；Wine 的 PE 侧是 ARM64X（aarch64 + arm64ec）+ i386。FEX 用 Proton tag 里钉的提交（`727948a`，FEX-2611-79），不用更新的发布版，也不另带上游的修复：跑的和 Steam 上的是同一份，出了问题才能直接对照；要带哪个修复，等设备上测到它修的问题再加。和 Proton 一样构建 `libarm64ecfex.dll`（64 位 x86）、`libwow64fex.dll`（32 位 x86）和它们的 unix 库，放在 Wine 的模块旁边；配置默认值是 Proton 的 `FEX_Config.json`（`share/fex-emu/Config.json`）。
 
 图形栈（都在 runtime 里，SDK 不再单独下载任何东西）：
 
-- **DXVK、vkd3d-proton**：Proton tag 的子模块提交（`a78a467`、`cae2e00`），照 Proton 的 `Makefile.in` 构建（meson、`buildtype=plain`、同样的编译参数、同一个 glslang），布局也照 Proton：`lib/wine/dxvk/{aarch64,i386}-windows`、`lib/wine/vkd3d-proton/…`。SDK 把它们链进前缀的 `system32` / `syswow64`。**和 tag 的一处差别**：64 位文件是 ARM64EC，不是 ARM64X。ARM64X 要用 Valve 自己构建的 llvm-mingw（同一个版本，加 13 个 LLVM 补丁，C 运行库也按 ARM64X 重编，见 Proton 的 `docker/`）；我们用的上游发布版的 C 运行库只有 ARM64EC 一半，链不出 ARM64X。Proton 11.0 稳定版的 ARM64 构建发的也是 ARM64EC。x86_64 程序两种都按原生速度加载，只有本身是 ARM64 的 Windows 程序用不了。
+- **DXVK、vkd3d-proton**：Proton tag 的子模块提交（`9e57fa0`、`30b0eb9`），照 Proton 的 `Makefile.in` 构建（meson、`buildtype=plain`、同样的编译参数、同一个 glslang），布局也照 Proton：`lib/wine/dxvk/{aarch64,i386}-windows`、`lib/wine/vkd3d-proton/…`。SDK 把它们链进前缀的 `system32` / `syswow64`。**和 tag 的一处差别**：64 位文件是 ARM64EC，不是 ARM64X。ARM64X 要用 Valve 自己构建的 llvm-mingw（同一个版本，加 13 个 LLVM 补丁，C 运行库也按 ARM64X 重编，见 Proton 的 `docker/`）；我们用的上游发布版的 C 运行库只有 ARM64EC 一半，链不出 ARM64X。Proton 11.0 稳定版的 ARM64 构建发的也是 ARM64EC。x86_64 程序两种都按原生速度加载，只有本身是 ARM64 的 Windows 程序用不了。
 - **Turnip**：Mesa 最新稳定版（现在 26.3.1）的 Adreno Vulkan 驱动，只带 KGSL 后端，按 Android 的 Vulkan HAL 模块构建成 `lib/libvulkan_freedreno.so`。Wine 的显示驱动直接打开它（`WINE_ANDROID_VULKAN_HAL`），不经系统的 `libvulkan.so`、wrapper 或 adrenotools。Proton 不钉 Mesa（SteamOS 自带），所以这一项跟 Mesa 的发布走。带一个补丁（`elements/mesa/patches/`）：高通新的 gralloc 不再写 `gmsm` 标记，Mesa 读不到 AHardwareBuffer 的 UBWC 标志。
 
 ## 元素
