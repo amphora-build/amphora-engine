@@ -47,6 +47,14 @@ on:
         description: Also upload the build cache as a workflow artifact (ci/cache/pull-ci.sh)
         type: boolean
         default: false
+      runner:
+        description: Build runner selection (auto uses amphora-builder for heavy builds on main)
+        type: choice
+        options:
+        - auto
+        - ubuntu-24.04
+        - amphora-builder
+        default: auto
   # GitHub evicts a cache entry after 7 days without access. A no-change run
   # restores the snapshot (an access) and builds nothing.
   schedule:
@@ -65,8 +73,128 @@ env:
   SNAPSHOT_DIR: ~/.cache/amphora-snapshot
 
 jobs:
-  runtime:
+  plan:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      runs-on: ${{ steps.route.outputs.runs-on }}
+      use-gcp: ${{ steps.route.outputs.use-gcp }}
+    steps:
+    - name: Decide runner
+      id: decide
+      uses: actions/checkout@v4
+      if: >-
+        github.ref == 'refs/heads/main' &&
+        github.event_name != 'pull_request' &&
+        github.event_name != 'schedule'
+      with:
+        fetch-depth: 20
+
+    - name: Route and start amphora-builder when needed
+      id: route
+      env:
+        GCP_BUILDER_SA_KEY: ${{ secrets.GCP_BUILDER_SA_KEY }}
+        RUNNER_INPUT: ${{ inputs.runner || 'auto' }}
+        EVENT_NAME: ${{ github.event_name }}
+        EVENT_BEFORE: ${{ github.event.before || '' }}
+        REF_NAME: ${{ github.ref }}
+        COMMIT_MSG: ${{ github.event.head_commit.message || '' }}
+      run: |
+        set -euo pipefail
+        fallback() {
+          echo "runs-on=\"ubuntu-24.04\"" >> "$GITHUB_OUTPUT"
+          echo "use-gcp=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        }
+
+        # Never run untrusted pull_request code or scheduled keepalives on self-hosted GCP VM.
+        if [ "$REF_NAME" != "refs/heads/main" ] || [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "schedule" ]; then
+          echo "Using ubuntu-24.04 ($EVENT_NAME on $REF_NAME)."
+          fallback
+        fi
+
+        want_gcp=false
+        case "$RUNNER_INPUT" in
+          ubuntu-24.04)
+            echo "Runner explicitly set to ubuntu-24.04."
+            ;;
+          amphora-builder)
+            echo "Runner explicitly set to amphora-builder."
+            want_gcp=true
+            ;;
+          auto|*)
+            if [[ "$COMMIT_MSG" == *"[gcp]"* ]]; then
+              echo "Commit message requested [gcp]."
+              want_gcp=true
+            else
+              base=""
+              if [ -n "$EVENT_BEFORE" ] && [ "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ] \
+                 && git cat-file -e "${EVENT_BEFORE}^{commit}" 2>/dev/null; then
+                base="$EVENT_BEFORE"
+              elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+                base="HEAD~1"
+              fi
+              if [ -n "$base" ]; then
+                changed="$(git diff --name-only "$base"..HEAD)"
+                echo "Changed files ($base..HEAD):"
+                echo "$changed"
+                if echo "$changed" | grep -Eq '^(elements/(fex|dxvk|vkd3d-proton|mesa|libs|sdk|tools)/|buildstream-sdk\.bst|project\.conf)'; then
+                  echo "Heavy component change detected; routing to amphora-builder."
+                  want_gcp=true
+                else
+                  echo "Incremental change; using free ubuntu-24.04."
+                fi
+              fi
+            fi
+            ;;
+        esac
+
+        if [ "$want_gcp" != true ]; then
+          fallback
+        fi
+
+        if [ -z "$GCP_BUILDER_SA_KEY" ]; then
+          echo "::warning::GCP_BUILDER_SA_KEY is not configured; falling back to ubuntu-24.04."
+          fallback
+        fi
+
+        key_file="$RUNNER_TEMP/gcp-builder-sa.json"
+        trap 'rm -f "$key_file"' EXIT
+        printf '%s' "$GCP_BUILDER_SA_KEY" > "$key_file"
+        chmod 600 "$key_file"
+        gcloud auth activate-service-account --key-file="$key_file" --quiet
+
+        project="project-3571a829-3108-4d00-8c3"
+        zone="us-central1-a"
+        instance="amphora-builder"
+
+        status="$(gcloud compute instances describe "$instance" --project="$project" --zone="$zone" --format='value(status)' || true)"
+        echo "amphora-builder status: ${status:-unknown}"
+        if [ "$status" != "RUNNING" ]; then
+          started=false
+          for attempt in 1 2; do
+            if gcloud compute instances start "$instance" --project="$project" --zone="$zone" --quiet; then
+              started=true
+              break
+            fi
+            echo "::warning::Start attempt $attempt failed (Spot capacity or transient error); retrying in 10s..."
+            sleep 10
+          done
+          if [ "$started" != true ]; then
+            echo "::warning::Could not start amphora-builder; falling back to ubuntu-24.04."
+            fallback
+          fi
+          # Give systemd a moment to connect the self-hosted runner service.
+          sleep 15
+        fi
+
+        echo 'runs-on=["self-hosted","amphora-builder"]' >> "$GITHUB_OUTPUT"
+        echo "use-gcp=true" >> "$GITHUB_OUTPUT"
+        echo "Routing build to 22-core self-hosted amphora-builder."
+
+  runtime:
+    needs: plan
+    runs-on: ${{ fromJSON(needs.plan.outputs.runs-on) }}
     timeout-minutes: 360
     steps:
     - uses: actions/checkout@v4
@@ -81,8 +209,11 @@ jobs:
 
     # Snapshots come from main (PRs and branches can read them). Only this
     # project's artifacts and the stored ccache; the SDK is refetched when needed.
+    # On amphora-builder, the persistent local disk already holds the warm CAS,
+    # so skip restoring and still export back to GitHub Cache after building.
     - name: Restore snapshot
       id: restore
+      if: needs.plan.outputs.use-gcp != 'true'
       uses: actions/cache/restore@v4
       with:
         path: ${{ env.SNAPSHOT_DIR }}
@@ -90,12 +221,13 @@ jobs:
         restore-keys: ${{ env.SNAPSHOT_PREFIX }}
 
     - name: Import snapshot
-      if: steps.restore.outputs.cache-matched-key != ''
+      if: needs.plan.outputs.use-gcp != 'true' && steps.restore.outputs.cache-matched-key != ''
       run: bash ci/cache/snapshot.sh import "$SNAPSHOT_DIR"
 
     - name: Build
       id: build
       run: |
+        rm -rf ~/.cache/buildstream/logs
         ./bst build runtime.bst
         summary="$(find ~/.cache/buildstream/logs -type f -path '*wine-wine*build*.log' -print0 |
           xargs -0 -r grep -h -e 'ccache stats:' -e 'ccache-cas:' || true)"

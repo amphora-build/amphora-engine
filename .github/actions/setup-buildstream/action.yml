@@ -9,6 +9,15 @@ runs:
   - name: Install sandbox dependencies
     shell: bash
     run: |
+      if command -v bwrap >/dev/null 2>&1 \
+         && command -v fusermount3 >/dev/null 2>&1 \
+         && command -v lzip >/dev/null 2>&1 \
+         && command -v patch >/dev/null 2>&1 \
+         && command -v xz >/dev/null 2>&1 \
+         && { [ -f /etc/apparmor.d/amphora-bwrap ] || [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 1)" = "0" ]; }; then
+        echo "Sandbox dependencies already installed."
+        exit 0
+      fi
       # The runner image's needrestart hook restarts services after a
       # libapparmor upgrade. php8.3-fpm is not running here, so that restart
       # sits until systemd's 90s timeout. List-only mode skips the restart.
@@ -30,7 +39,18 @@ runs:
       EOF
       sudo apparmor_parser -r /etc/apparmor.d/amphora-bwrap
 
+  - name: Check local BuildStream installation
+    id: bst-local
+    shell: bash
+    run: |
+      if [ -x ~/.cache/amphora-buildstream/tools/venv/bin/bst ]; then
+        echo "present=true" >> "$GITHUB_OUTPUT"
+      else
+        echo "present=false" >> "$GITHUB_OUTPUT"
+      fi
+
   - uses: actions/cache@v4
+    if: steps.bst-local.outputs.present != 'true'
     with:
       path: ~/.cache/amphora-buildstream/tools
       key: buildstream-tools-${{ runner.os }}-${{ hashFiles('ci/setup/install-buildstream.sh') }}
