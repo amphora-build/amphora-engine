@@ -131,7 +131,7 @@ def main() -> int:
     ffmpeg_ver = str(runtime["environment"]["FFMPEG_VERSION"])
     ffmpeg_el = load("elements/libs/ffmpeg.bst")
     ffmpeg_tar = next(s["url"] for s in ffmpeg_el["sources"] if s.get("kind") == "tar")
-    if not ffmpeg_tar.endswith(f"/ffmpeg-{ffmpeg_ver}.tar.xz"):
+    if ffmpeg_tar != f"ffmpeg:ffmpeg-{ffmpeg_ver}.tar.xz" and not ffmpeg_tar.endswith(f"/ffmpeg-{ffmpeg_ver}.tar.xz"):
         errors.append(f"libs/ffmpeg.bst: source {ffmpeg_tar} does not match runtime.bst FFMPEG_VERSION {ffmpeg_ver}")
 
     # Wine upstream tag vs wine.bst track branch suffix (e.g. experimental-11.0-20261123b <-> amphora/exp-11.0-20261123b).
