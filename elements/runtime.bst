@@ -34,6 +34,10 @@ depends:
   type: build
   config:
     location: /opt/android-sysroot
+- filename: libs/media.bst
+  type: build
+  config:
+    location: /opt/android-sysroot
 
 sources:
 - kind: local
@@ -58,8 +62,10 @@ environment:
   OUTPUT_DIR: "%{install-root}/artifacts"
   # Must match the git source ref of wine/wine.bst (BuildStream strips .git,
   # so the build cannot ask). ci/lint/check-pins.py enforces it.
-  WINE_COMMIT: c23fd998caa48d80668e41a7c401c0a5a327c353
+  WINE_COMMIT: 222564058ef4175052ce6aa8cd82a86cc3728293
   WINE_UPSTREAM_TAG: experimental-11.0-20261027b
+  GSTREAMER_VERSION: "1.26.1"
+  FFMPEG_VERSION: "7.1.1"
 
 config:
   install-commands:

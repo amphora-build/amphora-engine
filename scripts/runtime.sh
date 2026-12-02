@@ -41,7 +41,7 @@
 set -euo pipefail
 
 : "${WINE_ROOT:?}" "${FEX_ROOT:?}" "${DXVK_ROOT:?}" "${VKD3D_ROOT:?}" "${TURNIP_ROOT:?}" "${MESA_WGL_ROOT:?}" "${FONTS_ROOT:?}" "${TARGET_SYSROOT:?}" "${OUTPUT_DIR:?}" "${ANDROID_NDK_HOME:?}" "${LLVM_MINGW_ROOT:?}"
-: "${WINE_COMMIT:?}" "${WINE_UPSTREAM_TAG:?}" "${TARGET_TRIPLE:?}"
+: "${WINE_COMMIT:?}" "${WINE_UPSTREAM_TAG:?}" "${TARGET_TRIPLE:?}" "${GSTREAMER_VERSION:?}" "${FFMPEG_VERSION:?}"
 # Everything in the archive is built for this API level, so it is the floor.
 min_sdk="${TARGET_TRIPLE##*android}"
 
@@ -50,15 +50,35 @@ SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 STAGE=/tmp/amphora-runtime
 
 rm -rf "$STAGE"
-mkdir -p "$STAGE/bin" "$STAGE/lib" "$STAGE/share"
+mkdir -p "$STAGE/bin" "$STAGE/lib/gstreamer-1.0" "$STAGE/share"
 cp -a "$WINE_ROOT/bin/wineserver" "$STAGE/bin/"
 cp -a "$WINE_ROOT/lib/wine" "$STAGE/lib/"
 cp -a "$WINE_ROOT/share/wine" "$STAGE/share/"
 cp -a "$FONTS_ROOT/share/fonts" "$STAGE/share/"
-syslibs=(libfreetype.so libgmp.so libnettle.so.8 libhogweed.so.6 libgnutls.so)
+syslibs=(
+  libfreetype.so
+  libgmp.so libnettle.so.8 libhogweed.so.6 libgnutls.so
+  libintl.so libglib-2.0.so libgmodule-2.0.so libgobject-2.0.so libgio-2.0.so
+  libavutil.so libswresample.so libavcodec.so libavformat.so libavfilter.so
+  libgstreamer-1.0.so libgstbase-1.0.so libgstapp-1.0.so libgstaudio-1.0.so
+  libgstvideo-1.0.so libgsttag-1.0.so libgstpbutils-1.0.so libgstgl-1.0.so
+  libgstriff-1.0.so libgstrtp-1.0.so libgstrtsp-1.0.so libgstsdp-1.0.so
+  libgstcodecparsers-1.0.so libgstmpegts-1.0.so
+)
 for lib in "${syslibs[@]}"; do
   cp -L "$TARGET_SYSROOT/usr/lib/$lib" "$STAGE/lib/$lib"
 done
+gst_plugins=()
+for p in "$TARGET_SYSROOT/usr/lib/gstreamer-1.0"/*.so; do
+  [ -e "$p" ] || continue
+  base="$(basename "$p")"
+  case "$base" in
+    libgstcoretracers.so|libgstnavigationtest.so|libgstopengl.so) continue ;;
+  esac
+  cp -L "$p" "$STAGE/lib/gstreamer-1.0/$base"
+  gst_plugins+=("gstreamer-1.0/$base")
+done
+test "${#gst_plugins[@]}" -ge 20 || { echo "too few GStreamer plugins staged (${#gst_plugins[@]})" >&2; exit 1; }
 for f in lib/wine/aarch64-windows/libarm64ecfex.dll lib/wine/aarch64-windows/libwow64fex.dll \
          lib/wine/aarch64-unix/libarm64ecfex.so lib/wine/aarch64-unix/libwow64fex.so; do
   cp "$FEX_ROOT/$f" "$STAGE/$f"
@@ -273,7 +293,7 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 : "${CJK_FONTS_VERSION:?amphora-cjk-fonts.env has no CJK_FONTS_VERSION}" "${CJK_FONTS_HASH:?amphora-cjk-fonts.env has no CJK_FONTS_HASH}"
 # A release is named after its archive and recipes pin it by name and hash, so
 # the name must change with anything that changes the content.
-syslibs_hash="$( ( cd "$STAGE/lib" && LC_ALL=C sha256sum "${syslibs[@]}" ) | sha256sum | cut -c1-8 )"
+syslibs_hash="$( ( cd "$STAGE/lib" && LC_ALL=C sha256sum "${syslibs[@]}" "${gst_plugins[@]}" ) | sha256sum | cut -c1-8 )"
 graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nmesa-wgl=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\n' \
   "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" "$MESA_WGL_VERSION" "$MESA_WGL_SCRIPT" \
   "$FONTS_VERSION" "$FONTS_HASH" "$CJK_FONTS_VERSION" "$CJK_FONTS_HASH" "$syslibs_hash" |
@@ -324,6 +344,11 @@ cat > "$STAGE/amphora-runtime.json" <<JSON
       "dlls": [$(dll_names "$STAGE/lib/wine/mesa-wgl")]
     }
   },
+  "media": {
+    "gstreamerVersion": "$GSTREAMER_VERSION",
+    "ffmpegVersion": "$FFMPEG_VERSION",
+    "pluginDir": "lib/gstreamer-1.0"
+  },
   "loader": "lib/wine/aarch64-unix/wine",
   "server": "bin/wineserver",
   "libraryPath": ["lib"],
@@ -359,6 +384,8 @@ DXVK_COMMIT=$DXVK_COMMIT
 VKD3D_VERSION=$VKD3D_VERSION
 VKD3D_COMMIT=$VKD3D_COMMIT
 MESA_VERSION=$MESA_VERSION
+GSTREAMER_VERSION=$GSTREAMER_VERSION
+FFMPEG_VERSION=$FFMPEG_VERSION
 FONTS_VERSION=$FONTS_VERSION
 CJK_FONTS_VERSION=$CJK_FONTS_VERSION
 ENV

@@ -167,8 +167,8 @@ configure_flags=(
   --with-aaudio
   --with-freetype
   --without-alsa --without-capi --without-coreaudio --without-cups --without-dbus
-  --without-ffmpeg --without-fontconfig --without-gettext --with-gettextpo=no
-  --with-gnutls --without-gphoto --without-gssapi --without-gstreamer
+  --with-ffmpeg --without-fontconfig --without-gettext --with-gettextpo=no
+  --with-gnutls --without-gphoto --without-gssapi --with-gstreamer
   --without-inotify --without-krb5 --without-netapi --without-opencl --without-oss
   --without-pcap --without-pcsclite --without-piper --without-pulse --without-sane
   --without-sdl --without-udev --without-unwind --without-usb --without-v4l2
@@ -322,14 +322,20 @@ install_tree() {
     lib/wine/aarch64-unix/win32u.so \
     lib/wine/aarch64-unix/wineaaudio.so \
     lib/wine/aarch64-unix/wineandroid.so \
+    lib/wine/aarch64-unix/winedmo.so \
+    lib/wine/aarch64-unix/winegstreamer.so \
     lib/wine/aarch64-windows/ntdll.dll \
     lib/wine/aarch64-windows/kernelbase.dll \
     lib/wine/aarch64-windows/wineaaudio.drv \
     lib/wine/aarch64-windows/wineandroid.drv \
+    lib/wine/aarch64-windows/winedmo.dll \
+    lib/wine/aarch64-windows/winegstreamer.dll \
     lib/wine/aarch64-windows/explorer.exe \
     lib/wine/i386-windows/ntdll.dll \
     lib/wine/i386-windows/kernelbase.dll \
     lib/wine/i386-windows/wineaaudio.drv \
+    lib/wine/i386-windows/winedmo.dll \
+    lib/wine/i386-windows/winegstreamer.dll \
     share/wine/wine.inf \
     share/wine/nls/l_intl.nls; do
     test -f "$root/$f" || { echo "missing from the Wine install: $f" >&2; exit 1; }
