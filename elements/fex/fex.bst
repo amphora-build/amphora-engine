@@ -48,6 +48,10 @@ sources:
 # region; the Windows side runs without it).
 - kind: patch
   path: elements/fex/patches/unixlib-android.patch
+# Release ThreadCreationMutex before RtlWow64SuspendThread in ProcessTerm so
+# exiting threads in ThreadTerm (InSyscallCallback = 1) do not AB-BA deadlock.
+- kind: patch
+  path: elements/fex/patches/suspend-all-threads-unlock.patch
 - kind: local
   path: scripts/fex.sh
   directory: .bst/scripts

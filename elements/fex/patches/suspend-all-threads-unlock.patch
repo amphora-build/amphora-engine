@@ -1,0 +1,191 @@
+--- a/Source/Windows/ARM64EC/Module.cpp	2026-12-03 09:37:30
++++ b/Source/Windows/ARM64EC/Module.cpp	2026-12-03 09:37:30
+@@ -56,6 +56,7 @@
+ #include <mutex>
+ #include <optional>
+ #include <unordered_map>
++#include <vector>
+ #include <utility>
+ #include <ntstatus.h>
+ #include <windef.h>
+@@ -816,44 +817,62 @@
+ }
+ 
+ static void SuspendAllThreads() {
+-  // Pulse suspending with lock to ensure threads exit.
++  // Snapshot and duplicate thread handles under ThreadCreationMutex, then release
++  // the mutex before calling RtlWow64SuspendThread / NtGetContextThread.
++  // Holding ThreadCreationMutex across cooperative suspend deadlocks with exiting
++  // threads in ThreadTerm(), which run with InSyscallCallback = 1 and block on
++  // ThreadCreationMutex before they can self-suspend in leave_syscall_callback().
+   const auto CurrentThread = GetCurrentThreadId();
++  std::unordered_map<DWORD, bool> Verified;
+   while (true) {
+-    bool AllSuspended = true;
++    std::vector<std::pair<DWORD, FEX::Windows::ScopedHandle>> Pending;
+     {
+-      // Hold the thread creation mutex so none are created while we're suspending.
+       std::scoped_lock Lock(ThreadCreationMutex);
+       for (auto& Thread : Threads) {
+-        bool Self = Thread.first == CurrentThread;
+-        if (Self) {
+-          // Don't suspend self.
++        if (Thread.first == CurrentThread || Verified.find(Thread.first) != Verified.end()) {
+           continue;
+         }
+ 
+         auto FrontendData = GetFrontendThreadData(Thread.second);
+-        ULONG SuspendCount {};
+-        RtlWow64SuspendThread(*FrontendData->ThreadHandle, &SuspendCount);
+-
+-        if (SuspendCount != 0) {
+-          // This will wait for the thread to be suspended. Only execute if we know the thread /should/ be suspended.
+-          // SuspendCount may saturate to max, but we don't care here.
+-          CONTEXT TmpContext;
+-          TmpContext.ContextFlags = CONTEXT_CONTROL;
+-          NtGetContextThread(*FrontendData->ThreadHandle, &TmpContext);
+-        } else {
+-          // Wasn't suspended.
+-          AllSuspended = false;
++        auto Dup = FEX::Windows::DupHandle(*FrontendData->ThreadHandle, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT);
++        if (Dup) {
++          Pending.emplace_back(Thread.first, std::move(Dup));
+         }
+       }
+     }
+ 
+-    if (AllSuspended) {
+-      // All threads suspended, free to continue.
++    if (Pending.empty()) {
++      // Every remaining live thread is verified suspended.
+       break;
+     }
+ 
+-    // Wait a second to let threads catch up.
+-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
++    bool AllSuspended = true;
++    for (auto& [TID, Handle] : Pending) {
++      ULONG SuspendCount {};
++      NTSTATUS Err = RtlWow64SuspendThread(*Handle, &SuspendCount);
++      if (Err < 0) {
++        // Thread is already terminating or exited; do not wait on it.
++        Verified.emplace(TID, true);
++        continue;
++      }
++
++      if (SuspendCount != 0) {
++        // This will wait for the thread to be suspended. Only execute if we know the thread /should/ be suspended.
++        // SuspendCount may saturate to max, but we don't care here.
++        CONTEXT TmpContext;
++        TmpContext.ContextFlags = CONTEXT_CONTROL;
++        NtGetContextThread(*Handle, &TmpContext);
++        Verified.emplace(TID, true);
++      } else {
++        // Wasn't suspended yet.
++        AllSuspended = false;
++      }
++    }
++
++    if (!AllSuspended) {
++      // Wait briefly to let threads catch up.
++      std::this_thread::sleep_for(std::chrono::milliseconds(50));
++    }
+   }
+ }
+ 
+--- a/Source/Windows/WOW64/Module.cpp	2026-12-03 09:37:31
++++ b/Source/Windows/WOW64/Module.cpp	2026-12-03 09:37:31
+@@ -57,6 +57,7 @@
+ #include <mutex>
+ #include <utility>
+ #include <unordered_map>
++#include <vector>
+ #include <ntstatus.h>
+ #include <windef.h>
+ #include <winternl.h>
+@@ -695,45 +696,62 @@
+ }
+ 
+ static void SuspendAllThreads() {
+-  // Pulse suspending with lock to ensure threads exit.
+-
++  // Snapshot and duplicate thread handles under ThreadCreationMutex, then release
++  // the mutex before calling RtlWow64SuspendThread / NtGetContextThread.
++  // Holding ThreadCreationMutex across cooperative suspend deadlocks with exiting
++  // threads in ThreadTerm(), which run with InSyscallCallback = 1 and block on
++  // ThreadCreationMutex before they can self-suspend in leave_syscall_callback().
+   const auto CurrentThread = GetCurrentThreadId();
++  std::unordered_map<DWORD, bool> Verified;
+   while (true) {
+-    bool AllSuspended = true;
++    std::vector<std::pair<DWORD, FEX::Windows::ScopedHandle>> Pending;
+     {
+-      // Hold the thread creation mutex so none are created while we're suspending.
+       std::scoped_lock Lock(ThreadCreationMutex);
+       for (auto& Thread : Threads) {
+-        bool Self = Thread.first == CurrentThread;
+-        if (Self) {
+-          // Don't suspend self.
++        if (Thread.first == CurrentThread || Verified.find(Thread.first) != Verified.end()) {
+           continue;
+         }
+ 
+         auto FrontendData = GetFrontendThreadData(Thread.second);
+-        ULONG SuspendCount {};
+-        RtlWow64SuspendThread(*FrontendData->ThreadHandle, &SuspendCount);
+-
+-        if (SuspendCount != 0) {
+-          // This will wait for the thread to be suspended. Only execute if we know the thread /should/ be suspended.
+-          // SuspendCount may saturate to max, but we don't care here.
+-          CONTEXT TmpContext;
+-          TmpContext.ContextFlags = CONTEXT_CONTROL;
+-          NtGetContextThread(*FrontendData->ThreadHandle, &TmpContext);
+-        } else {
+-          // Wasn't suspended.
+-          AllSuspended = false;
++        auto Dup = FEX::Windows::DupHandle(*FrontendData->ThreadHandle, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT);
++        if (Dup) {
++          Pending.emplace_back(Thread.first, std::move(Dup));
+         }
+       }
+     }
+ 
+-    if (AllSuspended) {
+-      // All threads suspended, free to continue.
++    if (Pending.empty()) {
++      // Every remaining live thread is verified suspended.
+       break;
+     }
+ 
+-    // Wait a second to let threads catch up.
+-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
++    bool AllSuspended = true;
++    for (auto& [TID, Handle] : Pending) {
++      ULONG SuspendCount {};
++      NTSTATUS Err = RtlWow64SuspendThread(*Handle, &SuspendCount);
++      if (Err < 0) {
++        // Thread is already terminating or exited; do not wait on it.
++        Verified.emplace(TID, true);
++        continue;
++      }
++
++      if (SuspendCount != 0) {
++        // This will wait for the thread to be suspended. Only execute if we know the thread /should/ be suspended.
++        // SuspendCount may saturate to max, but we don't care here.
++        CONTEXT TmpContext;
++        TmpContext.ContextFlags = CONTEXT_CONTROL;
++        NtGetContextThread(*Handle, &TmpContext);
++        Verified.emplace(TID, true);
++      } else {
++        // Wasn't suspended yet.
++        AllSuspended = false;
++      }
++    }
++
++    if (!AllSuspended) {
++      // Wait briefly to let threads catch up.
++      std::this_thread::sleep_for(std::chrono::milliseconds(50));
++    }
+   }
+ }
+ 
