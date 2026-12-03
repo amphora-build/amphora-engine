@@ -1,5 +1,5 @@
---- a/Source/Windows/ARM64EC/Module.cpp	2026-12-03 09:37:30
-+++ b/Source/Windows/ARM64EC/Module.cpp	2026-12-03 09:37:30
+--- a/Source/Windows/ARM64EC/Module.cpp	2026-12-03 12:32:54
++++ b/Source/Windows/ARM64EC/Module.cpp	2026-12-03 12:32:54
 @@ -56,6 +56,7 @@
  #include <mutex>
  #include <optional>
@@ -8,7 +8,7 @@
  #include <utility>
  #include <ntstatus.h>
  #include <windef.h>
-@@ -816,44 +817,62 @@
+@@ -816,44 +817,85 @@
  }
  
  static void SuspendAllThreads() {
@@ -18,23 +18,35 @@
 +  // Holding ThreadCreationMutex across cooperative suspend deadlocks with exiting
 +  // threads in ThreadTerm(), which run with InSyscallCallback = 1 and block on
 +  // ThreadCreationMutex before they can self-suspend in leave_syscall_callback().
++  // From pass 2 onward use try_to_lock so we never block if a thread suspended in
++  // an earlier pass happened to hold ThreadCreationMutex outside InSyscallCallback.
    const auto CurrentThread = GetCurrentThreadId();
++  std::vector<std::pair<DWORD, FEX::Windows::ScopedHandle>> Tracked;
++  std::unordered_map<DWORD, bool> TrackedTIDs;
 +  std::unordered_map<DWORD, bool> Verified;
++  bool FirstPass = true;
++
    while (true) {
 -    bool AllSuspended = true;
-+    std::vector<std::pair<DWORD, FEX::Windows::ScopedHandle>> Pending;
++    bool AddedNew = false;
      {
 -      // Hold the thread creation mutex so none are created while we're suspending.
-       std::scoped_lock Lock(ThreadCreationMutex);
-       for (auto& Thread : Threads) {
+-      std::scoped_lock Lock(ThreadCreationMutex);
+-      for (auto& Thread : Threads) {
 -        bool Self = Thread.first == CurrentThread;
 -        if (Self) {
 -          // Don't suspend self.
-+        if (Thread.first == CurrentThread || Verified.find(Thread.first) != Verified.end()) {
-           continue;
-         }
+-          continue;
+-        }
++      std::unique_lock<std::recursive_mutex> Lock(ThreadCreationMutex, std::defer_lock);
++      if (FirstPass) {
++        Lock.lock();
++        FirstPass = false;
++      } else {
++        Lock.try_lock();
++      }
  
-         auto FrontendData = GetFrontendThreadData(Thread.second);
+-        auto FrontendData = GetFrontendThreadData(Thread.second);
 -        ULONG SuspendCount {};
 -        RtlWow64SuspendThread(*FrontendData->ThreadHandle, &SuspendCount);
 -
@@ -47,24 +59,33 @@
 -        } else {
 -          // Wasn't suspended.
 -          AllSuspended = false;
-+        auto Dup = FEX::Windows::DupHandle(*FrontendData->ThreadHandle, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT);
-+        if (Dup) {
-+          Pending.emplace_back(Thread.first, std::move(Dup));
++      if (Lock.owns_lock()) {
++        for (auto& Thread : Threads) {
++          if (Thread.first == CurrentThread || TrackedTIDs.find(Thread.first) != TrackedTIDs.end()) {
++            continue;
++          }
++
++          auto FrontendData = GetFrontendThreadData(Thread.second);
++          auto Dup = FEX::Windows::DupHandle(*FrontendData->ThreadHandle, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT);
++          if (Dup) {
++            TrackedTIDs.emplace(Thread.first, true);
++            Tracked.emplace_back(Thread.first, std::move(Dup));
++            AddedNew = true;
++          }
          }
        }
      }
  
 -    if (AllSuspended) {
 -      // All threads suspended, free to continue.
-+    if (Pending.empty()) {
-+      // Every remaining live thread is verified suspended.
-       break;
-     }
- 
--    // Wait a second to let threads catch up.
--    std::this_thread::sleep_for(std::chrono::milliseconds(50));
 +    bool AllSuspended = true;
-+    for (auto& [TID, Handle] : Pending) {
++    bool AnyPending = false;
++    for (auto& [TID, Handle] : Tracked) {
++      if (Verified.find(TID) != Verified.end()) {
++        continue;
++      }
++      AnyPending = true;
++
 +      ULONG SuspendCount {};
 +      NTSTATUS Err = RtlWow64SuspendThread(*Handle, &SuspendCount);
 +      if (Err < 0) {
@@ -86,6 +107,13 @@
 +      }
 +    }
 +
++    if (!AnyPending || (AllSuspended && !AddedNew)) {
++      // Every tracked live thread is verified suspended.
+       break;
+     }
+ 
+-    // Wait a second to let threads catch up.
+-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
 +    if (!AllSuspended) {
 +      // Wait briefly to let threads catch up.
 +      std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -93,8 +121,8 @@
    }
  }
  
---- a/Source/Windows/WOW64/Module.cpp	2026-12-03 09:37:31
-+++ b/Source/Windows/WOW64/Module.cpp	2026-12-03 09:37:31
+--- a/Source/Windows/WOW64/Module.cpp	2026-12-03 12:32:57
++++ b/Source/Windows/WOW64/Module.cpp	2026-12-03 12:32:57
 @@ -57,6 +57,7 @@
  #include <mutex>
  #include <utility>
@@ -103,7 +131,7 @@
  #include <ntstatus.h>
  #include <windef.h>
  #include <winternl.h>
-@@ -695,45 +696,62 @@
+@@ -695,45 +696,85 @@
  }
  
  static void SuspendAllThreads() {
@@ -114,23 +142,36 @@
 +  // Holding ThreadCreationMutex across cooperative suspend deadlocks with exiting
 +  // threads in ThreadTerm(), which run with InSyscallCallback = 1 and block on
 +  // ThreadCreationMutex before they can self-suspend in leave_syscall_callback().
++  // From pass 2 onward use try_to_lock so we never block if a thread suspended in
++  // an earlier pass happened to hold ThreadCreationMutex outside InSyscallCallback.
    const auto CurrentThread = GetCurrentThreadId();
++  std::vector<std::pair<DWORD, FEX::Windows::ScopedHandle>> Tracked;
++  std::unordered_map<DWORD, bool> TrackedTIDs;
 +  std::unordered_map<DWORD, bool> Verified;
++  bool FirstPass = true;
++
    while (true) {
 -    bool AllSuspended = true;
-+    std::vector<std::pair<DWORD, FEX::Windows::ScopedHandle>> Pending;
-     {
+-    {
 -      // Hold the thread creation mutex so none are created while we're suspending.
-       std::scoped_lock Lock(ThreadCreationMutex);
-       for (auto& Thread : Threads) {
+-      std::scoped_lock Lock(ThreadCreationMutex);
+-      for (auto& Thread : Threads) {
 -        bool Self = Thread.first == CurrentThread;
 -        if (Self) {
 -          // Don't suspend self.
-+        if (Thread.first == CurrentThread || Verified.find(Thread.first) != Verified.end()) {
-           continue;
-         }
+-          continue;
+-        }
++    bool AddedNew = false;
++    {
++      std::unique_lock<std::recursive_mutex> Lock(ThreadCreationMutex, std::defer_lock);
++      if (FirstPass) {
++        Lock.lock();
++        FirstPass = false;
++      } else {
++        Lock.try_lock();
++      }
  
-         auto FrontendData = GetFrontendThreadData(Thread.second);
+-        auto FrontendData = GetFrontendThreadData(Thread.second);
 -        ULONG SuspendCount {};
 -        RtlWow64SuspendThread(*FrontendData->ThreadHandle, &SuspendCount);
 -
@@ -143,24 +184,33 @@
 -        } else {
 -          // Wasn't suspended.
 -          AllSuspended = false;
-+        auto Dup = FEX::Windows::DupHandle(*FrontendData->ThreadHandle, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT);
-+        if (Dup) {
-+          Pending.emplace_back(Thread.first, std::move(Dup));
++      if (Lock.owns_lock()) {
++        for (auto& Thread : Threads) {
++          if (Thread.first == CurrentThread || TrackedTIDs.find(Thread.first) != TrackedTIDs.end()) {
++            continue;
++          }
++
++          auto FrontendData = GetFrontendThreadData(Thread.second);
++          auto Dup = FEX::Windows::DupHandle(*FrontendData->ThreadHandle, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT);
++          if (Dup) {
++            TrackedTIDs.emplace(Thread.first, true);
++            Tracked.emplace_back(Thread.first, std::move(Dup));
++            AddedNew = true;
++          }
          }
        }
      }
  
 -    if (AllSuspended) {
 -      // All threads suspended, free to continue.
-+    if (Pending.empty()) {
-+      // Every remaining live thread is verified suspended.
-       break;
-     }
- 
--    // Wait a second to let threads catch up.
--    std::this_thread::sleep_for(std::chrono::milliseconds(50));
 +    bool AllSuspended = true;
-+    for (auto& [TID, Handle] : Pending) {
++    bool AnyPending = false;
++    for (auto& [TID, Handle] : Tracked) {
++      if (Verified.find(TID) != Verified.end()) {
++        continue;
++      }
++      AnyPending = true;
++
 +      ULONG SuspendCount {};
 +      NTSTATUS Err = RtlWow64SuspendThread(*Handle, &SuspendCount);
 +      if (Err < 0) {
@@ -182,6 +232,13 @@
 +      }
 +    }
 +
++    if (!AnyPending || (AllSuspended && !AddedNew)) {
++      // Every tracked live thread is verified suspended.
+       break;
+     }
+ 
+-    // Wait a second to let threads catch up.
+-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
 +    if (!AllSuspended) {
 +      // Wait briefly to let threads catch up.
 +      std::this_thread::sleep_for(std::chrono::milliseconds(50));
