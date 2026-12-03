@@ -246,7 +246,11 @@ jobs:
       id: build
       run: |
         rm -rf ~/.cache/buildstream/logs
-        ./bst build runtime.bst
+        # Each heavy C++ element (Wine, DXVK, vkd3d-proton, Mesa WGL) already
+        # saturates the runner via JOBS; running 4 builders concurrently can
+        # OOM when multiple components rebuild in the same commit.
+        printf 'scheduler:\n  builders: 1\n' > /tmp/ci-buildstream.conf
+        ./bst -c /tmp/ci-buildstream.conf build runtime.bst
         summary="$(find ~/.cache/buildstream/logs -type f -path '*wine-wine*build*.log' -print0 |
           xargs -0 -r grep -h -e 'ccache stats:' -e 'ccache-cas:' || true)"
         if [ -n "$summary" ]; then
