@@ -87,7 +87,7 @@ jobs:
     steps:
     - name: Decide runner
       id: decide
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       if: >-
         github.ref == 'refs/heads/main' &&
         github.event_name != 'pull_request' &&
@@ -99,6 +99,8 @@ jobs:
       id: route
       env:
         GCP_BUILDER_SA_KEY: ${{ secrets.GCP_BUILDER_SA_KEY }}
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
         RUNNER_INPUT: ${{ inputs.runner || 'auto' }}
         EVENT_NAME: ${{ github.event_name }}
         EVENT_BEFORE: ${{ github.event.before || '' }}
@@ -133,8 +135,12 @@ jobs:
               want_gcp=true
             else
               base=""
-              if [ -n "$EVENT_BEFORE" ] && [ "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ] \
-                 && git cat-file -e "${EVENT_BEFORE}^{commit}" 2>/dev/null; then
+              last_ok="$(gh api "repos/$GH_REPO/actions/workflows/build.yml/runs?branch=main&status=success&per_page=1" \
+                --jq '.workflow_runs[0].head_sha // ""' 2>/dev/null || true)"
+              if [ -n "$last_ok" ] && git cat-file -e "${last_ok}^{commit}" 2>/dev/null; then
+                base="$last_ok"
+              elif [ -n "$EVENT_BEFORE" ] && [ "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ] \
+                   && git cat-file -e "${EVENT_BEFORE}^{commit}" 2>/dev/null; then
                 base="$EVENT_BEFORE"
               elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
                 base="HEAD~1"
@@ -213,7 +219,7 @@ jobs:
     runs-on: ${{ fromJSON(needs.plan.outputs.runs-on) }}
     timeout-minutes: 360
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
 
     - uses: ./.github/actions/setup-buildstream
 
@@ -230,7 +236,7 @@ jobs:
     - name: Restore snapshot
       id: restore
       if: needs.plan.outputs.use-gcp != 'true'
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ env.SNAPSHOT_DIR }}
         key: ${{ steps.key.outputs.key }}
@@ -285,7 +291,7 @@ jobs:
     - name: Save snapshot
       id: save
       if: always() && steps.export.outcome == 'success'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ env.SNAPSHOT_DIR }}
         key: ${{ steps.export.outputs.key }}
@@ -330,14 +336,14 @@ jobs:
         ls -l "$RUNNER_TEMP/bst-cache.tar.zst"
 
     - if: steps.pack.outcome == 'success'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: bst-cache
         path: ${{ runner.temp }}/bst-cache.tar.zst
         compression-level: 0
         retention-days: 7
 
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       with:
         name: ${{ env.RUNTIME_NAME }}
         path: out/runtime/artifacts/*
