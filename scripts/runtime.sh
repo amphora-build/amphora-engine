@@ -129,7 +129,9 @@ find "$STAGE" -type f -print0 | while IFS= read -r -d '' f; do
     4d5a*)  # MZ: PE images only; .fon files are NE and must stay untouched
       pe_off="$(od -An -tu4 -j60 -N4 "$f" | tr -d ' ')"
       if [ "$(od -An -tx1 -j"$pe_off" -N4 "$f" 2>/dev/null | tr -d ' \n')" = 50450000 ]; then
-        "$LLVM_MINGW_ROOT/bin/llvm-strip" --strip-unneeded "$f"
+        # PE exports live in .edata, not the COFF symbol table; --strip-unneeded leaves
+        # ~157 MiB of unused COFF symtabs behind, whereas --strip-all keeps all PE sections intact.
+        "$LLVM_MINGW_ROOT/bin/llvm-strip" --strip-all "$f"
       fi ;;
   esac
 done
@@ -294,7 +296,7 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 # A release is named after its archive and recipes pin it by name and hash, so
 # the name must change with anything that changes the content.
 syslibs_hash="$( ( cd "$STAGE/lib" && LC_ALL=C sha256sum "${syslibs[@]}" "${gst_plugins[@]}" ) | sha256sum | cut -c1-8 )"
-graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nmesa-wgl=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\n' \
+graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nmesa-wgl=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\npe-strip=all\n' \
   "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" "$MESA_WGL_VERSION" "$MESA_WGL_SCRIPT" \
   "$FONTS_VERSION" "$FONTS_HASH" "$CJK_FONTS_VERSION" "$CJK_FONTS_HASH" "$syslibs_hash" |
   sha256sum | cut -c1-8)"
