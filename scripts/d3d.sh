@@ -108,8 +108,8 @@ write_versions() {
 build() {
   mkdir -p "$OUT"
   write_versions
-  cross_file i386 i686-w64-mingw32 x86 "$i386_flags $cflags" ""
-  cross_file arm64ec arm64ec-w64-mingw32 aarch64 "$arm64ec_flags $cflags" ""
+  cross_file i386 i686-w64-mingw32 x86 "$i386_flags $cflags" "-Wl,--gc-sections"
+  cross_file arm64ec arm64ec-w64-mingw32 aarch64 "$arm64ec_flags $cflags" "-Wl,--gc-sections"
   local arch pe
   for arch in i386 arm64ec; do
     pe=i386-windows

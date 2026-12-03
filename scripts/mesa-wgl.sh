@@ -61,8 +61,8 @@ c_args = [$flags]
 cpp_args = [$flags]
 # Zink has C++ files: link libc++/libunwind/winpthread statically so the DLLs
 # import only Windows system DLLs that Wine provides.
-c_link_args = ['-static', '-static-libgcc', '-static-libstdc++']
-cpp_link_args = ['-static', '-static-libgcc', '-static-libstdc++']
+c_link_args = ['-static', '-static-libgcc', '-static-libstdc++', '-Wl,--gc-sections']
+cpp_link_args = ['-static', '-static-libgcc', '-static-libstdc++', '-Wl,--gc-sections']
 
 [properties]
 needs_exe_wrapper = true
@@ -75,13 +75,12 @@ endian = 'little'
 CROSS
 }
 
-# shellcheck disable=SC2054 # zink,softpipe is one meson array value
 MESON_FLAGS=(
   --buildtype=release
   --wrap-mode=nodownload
   -Db_ndebug=true
   -Dplatforms=windows
-  -Dgallium-drivers=zink,softpipe
+  -Dgallium-drivers=zink
   -Dvulkan-drivers=
   -Dllvm=disabled
   -Dshared-llvm=disabled

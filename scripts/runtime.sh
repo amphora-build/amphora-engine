@@ -8,11 +8,11 @@
 # Turnip (mesa/turnip.bst, at $TURNIP_ROOT) and the target FreeType
 # (libs/freetype.bst, staged at $TARGET_SYSROOT).
 # Output in $OUTPUT_DIR:
-#   <name>.tar.gz          ustar, sorted, fixed mtime/owner; <name> is
+#   <name>.tar.xz          ustar, sorted, fixed mtime/owner; <name> is
 #                          amphora-wine-<version>-<commit12>-fex-<fex commit7>-gfx-<graphics8>,
 #                          where <graphics8> identifies the DXVK, vkd3d-proton
 #                          and Mesa versions together
-#   <name>.tar.gz.sha256
+#   <name>.tar.xz.sha256
 #   runtime.env                                 name/sha256/size for CI and manifests
 #
 # Archive layout (paths relative to the runtime root on the device):
@@ -296,7 +296,7 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 # A release is named after its archive and recipes pin it by name and hash, so
 # the name must change with anything that changes the content.
 syslibs_hash="$( ( cd "$STAGE/lib" && LC_ALL=C sha256sum "${syslibs[@]}" "${gst_plugins[@]}" ) | sha256sum | cut -c1-8 )"
-graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nmesa-wgl=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\npe-strip=all\n' \
+graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nmesa-wgl=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\npe-strip=all\narchive=tar.xz\n' \
   "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" "$MESA_WGL_VERSION" "$MESA_WGL_SCRIPT" \
   "$FONTS_VERSION" "$FONTS_HASH" "$CJK_FONTS_VERSION" "$CJK_FONTS_HASH" "$syslibs_hash" |
   sha256sum | cut -c1-8)"
@@ -361,18 +361,20 @@ JSON
 python3 -m json.tool "$STAGE/amphora-runtime.json" >/dev/null
 
 mkdir -p "$OUTPUT_DIR"
-archive="$OUTPUT_DIR/$name.tar.gz"
+archive="$OUTPUT_DIR/$name.tar.xz"
 ( cd "$STAGE" && find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort ) > /tmp/amphora-runtime.list
+# Fixed >=2 threads + block size keeps xz output byte-identical across hosts,
+# while preset -6 keeps the LZMA2 dictionary at 8 MiB for ART heap safety.
 tar --format=ustar --no-recursion --numeric-owner --owner=0 --group=0 \
     --mode='u+rwX,go+rX,go-w' --mtime="@$SOURCE_DATE_EPOCH" \
     -C "$STAGE" -T /tmp/amphora-runtime.list -cf - |
-  gzip -n -9 > "$archive"
-( cd "$OUTPUT_DIR" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256" )
+  xz -6 --threads=4 --block-size=24MiB --memlimit-compress=0 > "$archive"
+( cd "$OUTPUT_DIR" && sha256sum "$name.tar.xz" > "$name.tar.xz.sha256" )
 sha="$(cut -d' ' -f1 "$archive.sha256")"
 size="$(stat -c%s "$archive")"
 cat > "$OUTPUT_DIR/runtime.env" <<ENV
 RUNTIME_NAME=$name
-RUNTIME_ARCHIVE=$name.tar.gz
+RUNTIME_ARCHIVE=$name.tar.xz
 RUNTIME_SHA256=$sha
 RUNTIME_SIZE=$size
 RUNTIME_FILES=$files

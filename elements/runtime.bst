@@ -4,7 +4,7 @@ description: |
   Device runtime archive for the Amphora SDK: the engine Wine, FEX, DXVK,
   vkd3d-proton, Turnip and FreeType, stripped, with amphora-runtime.json.
   Output under /artifacts:
-  amphora-wine-<version>-<commit12>-fex-<commit7>-gfx-<graphics8>.tar.gz,
+  amphora-wine-<version>-<commit12>-fex-<commit7>-gfx-<graphics8>.tar.xz,
   its .sha256 and runtime.env.
 
 depends:
@@ -62,7 +62,7 @@ environment:
   OUTPUT_DIR: "%{install-root}/artifacts"
   # Must match the git source ref of wine/wine.bst (BuildStream strips .git,
   # so the build cannot ask). ci/lint/check-pins.py enforces it.
-  WINE_COMMIT: c4dbaf0e8bdfda7b04e9c509159fd4bf00de48e6
+  WINE_COMMIT: de619f07d1738787e2e73eebfc162c8c86f81d5d
   WINE_UPSTREAM_TAG: experimental-11.0-20261123b
   GSTREAMER_VERSION: "1.26.1"
   FFMPEG_VERSION: "7.1.1"
