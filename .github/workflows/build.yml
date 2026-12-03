@@ -69,8 +69,10 @@ permissions:
 
 env:
   # Bump to drop every snapshot (e.g. after a layout change in ci/cache/snapshot.py).
-  SNAPSHOT_PREFIX: bst-v3-
-  SNAPSHOT_DIR: ~/.cache/amphora-snapshot
+  SNAPSHOT_PREFIX: bst-v4-
+  # Workspace-relative path so actions/cache archives contain no /home/<user> prefix
+  # and unpack identically on both self-hosted amphora-builder and ubuntu-24.04.
+  SNAPSHOT_DIR: .amphora-snapshot
   GCP_BUILDER_PROJECT: project-3571a829-3108-4d00-8c3
   GCP_BUILDER_ZONE: us-central1-a
   GCP_BUILDER_INSTANCE: amphora-builder
@@ -236,7 +238,9 @@ jobs:
 
     - name: Import snapshot
       if: needs.plan.outputs.use-gcp != 'true' && steps.restore.outputs.cache-matched-key != ''
-      run: bash ci/cache/snapshot.sh import "$SNAPSHOT_DIR"
+      run: |
+        bash ci/cache/snapshot.sh import "$SNAPSHOT_DIR"
+        rm -rf "$SNAPSHOT_DIR"
 
     - name: Build
       id: build

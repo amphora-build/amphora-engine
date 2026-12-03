@@ -41,7 +41,7 @@ fi
 bash "$here/snapshot.sh" import "$tmp/snapshot"
 
 ci_key="$(cat "$tmp/snapshot/KEY")"
-local_key="bst-v3-$("$here/../../bst" --no-colors show --deps none --format '%{full-key}' runtime.bst 2>/dev/null)"
+local_key="bst-v4-$("$here/../../bst" --no-colors show --deps none --format '%{full-key}' runtime.bst 2>/dev/null)"
 if [ "$ci_key" = "$local_key" ]; then
   echo "pull-ci: same inputs as this checkout; runtime.bst is cached" >&2
 else

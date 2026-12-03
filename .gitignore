@@ -1,8 +1,9 @@
 # BuildStream local state (workspaces are per machine)
 /.bst/
 /.bst2/
-# Checked-out artifacts
+# Checked-out artifacts and portable CI snapshots
 /out/
+/.amphora-snapshot/
 .DS_Store
 # Python bytecode (ci/ scripts run on the dev VM)
 __pycache__/
