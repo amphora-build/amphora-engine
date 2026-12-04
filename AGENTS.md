@@ -24,7 +24,7 @@ ANDROID_SERIAL=HA262AAH dev/push.sh    # 在 Mac 上跑：把它们换进设备�
 ANDROID_SERIAL=HA262AAH dev/push.sh --tree <目录>   # 别的元素的产物（DXVK、Turnip）：目录按 runtime 的布局摆好
 ```
 
-要先 `./bst build runtime.bst` 或 `ci/cache/pull-ci.sh` 一次。Wine 的提交信息照上游风格写（`ntdll: Do X.`）；推到 `amphora-dev/proton-wine` 之前，本地构建要靠 `~/.config/buildstream.conf` 里的本地镜像（见 README）。
+要先 `./bst build runtime.bst` 或 `ci/cache/pull-ci.sh` 一次。Wine 的提交信息照上游风格写（`ntdll: Do X.`）；推到 `amphora-build/proton-wine` 之前，本地构建要靠 `~/.config/buildstream.conf` 里的本地镜像（见 README）。
 
 ## 发布
 

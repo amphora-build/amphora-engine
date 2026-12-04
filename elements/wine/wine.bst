@@ -3,7 +3,7 @@ kind: manual
 description: |
   Wine for the Amphora engine: Valve Proton Experimental
   (experimental-11.0-20261123b, 4c5e47d409a8) plus Amphora's Android patch
-  stack from amphora-dev/proton-wine. Unix side aarch64 Bionic (API 30,
+  stack from amphora-build/proton-wine. Unix side aarch64 Bionic (API 30,
   16 KB pages); PE side aarch64 + arm64ec (ARM64X) + i386.
 
   The artifact is the unstripped install tree under /opt/wine;

@@ -4,10 +4,10 @@
   <a href="README.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong>
 </p>
 
-[Amphora](https://github.com/amphora-dev/amphora) 设备端运行时的可复现 **BuildStream 2.8** 构建仓库：从源码交叉编译 Valve **Proton 11**（`aarch64` Bionic + `arm64ec`/`i386` PE）、**FEX-Emu**、**DXVK 3.1.1**、**vkd3d-proton**、**Mesa Turnip 26.3.1**（+ WGL/Zink OpenGL）、**Fossilize**（无 Loader Vulkan 层 + Turnip HAL 离线重放器）、**GStreamer 1.26.1 / FFmpeg 7.1.1**、**GnuTLS 3.8.11** 与静态 CJK 字体，打成确定性 **`82.3 MiB` `.tar.xz`** 归档（解包 `575.7 MiB`，1,801 文件）。
+[Amphora](https://github.com/amphora-build/amphora) 设备端运行时的可复现 **BuildStream 2.8** 构建仓库：从源码交叉编译 Valve **Proton 11**（`aarch64` Bionic + `arm64ec`/`i386` PE）、**FEX-Emu**、**DXVK 3.1.1**、**vkd3d-proton**、**Mesa Turnip 26.3.1**（+ WGL/Zink OpenGL）、**Fossilize**（无 Loader Vulkan 层 + Turnip HAL 离线重放器）、**GStreamer 1.26.1 / FFmpeg 7.1.1**、**GnuTLS 3.8.11** 与静态 CJK 字体，打成确定性 **`82.3 MiB` `.tar.xz`** 归档（解包 `575.7 MiB`，1,801 文件）。
 
-- 设计决策与真机证据：[`amphora-dev/amphora`](https://github.com/amphora-dev/amphora)（`docs/research/12-REWRITE-DESIGN.md`、`docs/TRACKING.md`）
-- 共享工具链基座：[`amphora-dev/buildstream-sdk`](https://github.com/amphora-dev/buildstream-sdk)
+- 设计决策与真机证据：[`amphora-build/amphora`](https://github.com/amphora-build/amphora)（`docs/research/12-REWRITE-DESIGN.md`、`docs/TRACKING.md`）
+- 共享工具链基座：[`amphora-build/buildstream-sdk`](https://github.com/amphora-build/buildstream-sdk)
 - 迁移说明：[`docs/FROM-IMAGEFS.md`](docs/FROM-IMAGEFS.md) · 缓存方案：[`docs/CACHE.md`](docs/CACHE.md)
 
 ---

@@ -4,10 +4,10 @@
   <strong>English</strong> &nbsp;·&nbsp; <a href="README_ZH.md">简体中文</a>
 </p>
 
-Hermetic **BuildStream 2.8** build system for [Amphora](https://github.com/amphora-dev/amphora)'s Android device runtime — cross-compiling Valve **Proton 11** (`aarch64` Bionic + `arm64ec`/`i386` PE), **FEX-Emu**, **DXVK 3.1.1**, **vkd3d-proton**, **Mesa Turnip 26.3.1** (+ WGL/Zink OpenGL), **Fossilize** (loaderless Vulkan layer + Turnip HAL replayer), **GStreamer 1.26.1 / FFmpeg 7.1.1**, **GnuTLS 3.8.11**, and static CJK fonts into a single deterministic **82.3 MiB `.tar.xz`** archive (`575.7 MiB` unpacked, 1,801 files).
+Hermetic **BuildStream 2.8** build system for [Amphora](https://github.com/amphora-build/amphora)'s Android device runtime — cross-compiling Valve **Proton 11** (`aarch64` Bionic + `arm64ec`/`i386` PE), **FEX-Emu**, **DXVK 3.1.1**, **vkd3d-proton**, **Mesa Turnip 26.3.1** (+ WGL/Zink OpenGL), **Fossilize** (loaderless Vulkan layer + Turnip HAL replayer), **GStreamer 1.26.1 / FFmpeg 7.1.1**, **GnuTLS 3.8.11**, and static CJK fonts into a single deterministic **82.3 MiB `.tar.xz`** archive (`575.7 MiB` unpacked, 1,801 files).
 
-- Design decisions & hardware evidence: [`amphora-dev/amphora`](https://github.com/amphora-dev/amphora) (`docs/research/12-REWRITE-DESIGN.md`, `docs/TRACKING.md`)
-- Shared immutable toolchain junction: [`amphora-dev/buildstream-sdk`](https://github.com/amphora-dev/buildstream-sdk)
+- Design decisions & hardware evidence: [`amphora-build/amphora`](https://github.com/amphora-build/amphora) (`docs/research/12-REWRITE-DESIGN.md`, `docs/TRACKING.md`)
+- Shared immutable toolchain junction: [`amphora-build/buildstream-sdk`](https://github.com/amphora-build/buildstream-sdk)
 - Legacy migration notes (read-only): [`docs/FROM-IMAGEFS.md`](docs/FROM-IMAGEFS.md) · Cache design: [`docs/CACHE.md`](docs/CACHE.md)
 
 ---

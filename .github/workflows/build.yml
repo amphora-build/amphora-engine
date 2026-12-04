@@ -387,7 +387,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
       run: |
-        notes="Wine ${WINE_VERSION}, amphora-dev/proton-wine@${WINE_COMMIT}
+        notes="Wine ${WINE_VERSION}, amphora-build/proton-wine@${WINE_COMMIT}
         ${FEX_VERSION}, DXVK ${DXVK_VERSION}, vkd3d-proton ${VKD3D_VERSION}, Mesa ${MESA_VERSION} (Turnip)
         Built from ${GITHUB_SHA}. sha256 ${RUNTIME_SHA256}, ${RUNTIME_FILES} files, ${RUNTIME_BYTES} bytes unpacked."
         files=(out/runtime/artifacts/*)

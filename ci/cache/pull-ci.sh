@@ -12,7 +12,7 @@
 # From the Mac: GH_TOKEN=$(gh auth token) orb -m bst-amd64 bash ci/cache/pull-ci.sh
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-repo="${AMPHORA_ENGINE_REPO:-amphora-dev/amphora-engine}"
+repo="${AMPHORA_ENGINE_REPO:-amphora-build/amphora-engine}"
 
 run="${1:-}"
 if [ -z "$run" ]; then
