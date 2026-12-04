@@ -4,6 +4,9 @@
   <a href="README.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong>
 </p>
 
+> [!NOTE]
+> 后续持续开发均在 [`amphora-build`](https://github.com/amphora-build) 组织下进行。原 [`amphora-dev`](https://github.com/amphora-dev) 组织仅作为 **Kiroween 2026** 参赛提交快照保留，已封锁只读供评审查看。
+
 [Amphora](https://github.com/amphora-build/amphora) 设备端运行时的可复现 **BuildStream 2.8** 构建仓库：从源码交叉编译 Valve **Proton 11**（`aarch64` Bionic + `arm64ec`/`i386` PE）、**FEX-Emu**、**DXVK 3.1.1**、**vkd3d-proton**、**Mesa Turnip 26.3.1**（+ WGL/Zink OpenGL）、**Fossilize**（无 Loader Vulkan 层 + Turnip HAL 离线重放器）、**GStreamer 1.26.1 / FFmpeg 7.1.1**、**GnuTLS 3.8.11** 与静态 CJK 字体，打成确定性 **`82.3 MiB` `.tar.xz`** 归档（解包 `575.7 MiB`，1,801 文件）。
 
 - 设计决策与真机证据：[`amphora-build/amphora`](https://github.com/amphora-build/amphora)（`docs/research/12-REWRITE-DESIGN.md`、`docs/TRACKING.md`）
