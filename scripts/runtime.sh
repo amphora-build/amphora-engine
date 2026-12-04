@@ -40,7 +40,7 @@
 # through /system/bin/linker64.
 set -euo pipefail
 
-: "${WINE_ROOT:?}" "${FEX_ROOT:?}" "${DXVK_ROOT:?}" "${VKD3D_ROOT:?}" "${TURNIP_ROOT:?}" "${MESA_WGL_ROOT:?}" "${FONTS_ROOT:?}" "${TARGET_SYSROOT:?}" "${OUTPUT_DIR:?}" "${ANDROID_NDK_HOME:?}" "${LLVM_MINGW_ROOT:?}"
+: "${WINE_ROOT:?}" "${FEX_ROOT:?}" "${DXVK_ROOT:?}" "${VKD3D_ROOT:?}" "${TURNIP_ROOT:?}" "${MESA_WGL_ROOT:?}" "${FOSSILIZE_ROOT:?}" "${FONTS_ROOT:?}" "${TARGET_SYSROOT:?}" "${OUTPUT_DIR:?}" "${ANDROID_NDK_HOME:?}" "${LLVM_MINGW_ROOT:?}"
 : "${WINE_COMMIT:?}" "${WINE_UPSTREAM_TAG:?}" "${TARGET_TRIPLE:?}" "${GSTREAMER_VERSION:?}" "${FFMPEG_VERSION:?}"
 # Everything in the archive is built for this API level, so it is the floor.
 min_sdk="${TARGET_TRIPLE##*android}"
@@ -85,6 +85,8 @@ for f in lib/wine/aarch64-windows/libarm64ecfex.dll lib/wine/aarch64-windows/lib
 done
 cp -a "$DXVK_ROOT/lib/wine/dxvk" "$VKD3D_ROOT/lib/wine/vkd3d-proton" "$MESA_WGL_ROOT/lib/wine/mesa-wgl" "$STAGE/lib/wine/"
 cp "$TURNIP_ROOT/lib/libvulkan_freedreno.so" "$STAGE/lib/libvulkan_freedreno.so"
+cp "$FOSSILIZE_ROOT/lib/libVkLayer_fossilize.so" "$STAGE/lib/libVkLayer_fossilize.so"
+cp "$FOSSILIZE_ROOT/bin/fossilize-replay" "$STAGE/bin/fossilize-replay"
 # Proton's FEX_Config.json at the tag the Wine follows: FEX's global defaults.
 # The SDK points FEX_APP_CONFIG_LOCATION here; per-game values go in FEX_APP_CONFIG.
 # AppOverrides disables X87ReducedPrecision only for installers (Inno Setup's *.tmp
@@ -288,6 +290,9 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 . "$MESA_WGL_ROOT/amphora-mesa-wgl.env"
 : "${MESA_WGL_VERSION:?amphora-mesa-wgl.env has no MESA_WGL_VERSION}" "${MESA_WGL_SCRIPT:?amphora-mesa-wgl.env has no MESA_WGL_SCRIPT}"
 # shellcheck source=/dev/null
+. "$FOSSILIZE_ROOT/amphora-fossilize.env"
+: "${FOSSILIZE_COMMIT:?amphora-fossilize.env has no FOSSILIZE_COMMIT}" "${FOSSILIZE_PATCHES:?amphora-fossilize.env has no FOSSILIZE_PATCHES}"
+# shellcheck source=/dev/null
 . "$FONTS_ROOT/amphora-fonts.env"
 : "${FONTS_VERSION:?amphora-fonts.env has no FONTS_VERSION}" "${FONTS_HASH:?amphora-fonts.env has no FONTS_HASH}"
 # shellcheck source=/dev/null
@@ -296,8 +301,9 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 # A release is named after its archive and recipes pin it by name and hash, so
 # the name must change with anything that changes the content.
 syslibs_hash="$( ( cd "$STAGE/lib" && LC_ALL=C sha256sum "${syslibs[@]}" "${gst_plugins[@]}" ) | sha256sum | cut -c1-8 )"
-graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nmesa-wgl=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\npe-strip=all\narchive=tar.xz\n' \
+graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nmesa-wgl=%s+%s\nfossilize=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\npe-strip=all\narchive=tar.xz\n' \
   "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" "$MESA_WGL_VERSION" "$MESA_WGL_SCRIPT" \
+  "$FOSSILIZE_COMMIT" "$FOSSILIZE_PATCHES" \
   "$FONTS_VERSION" "$FONTS_HASH" "$CJK_FONTS_VERSION" "$CJK_FONTS_HASH" "$syslibs_hash" |
   sha256sum | cut -c1-8)"
 name="amphora-wine-${version}-${commit12}-fex-$(printf '%s' "$FEX_COMMIT" | cut -c1-7)-gfx-${graphics}"
@@ -351,6 +357,11 @@ cat > "$STAGE/amphora-runtime.json" <<JSON
     "ffmpegVersion": "$FFMPEG_VERSION",
     "pluginDir": "lib/gstreamer-1.0"
   },
+  "fossilize": {
+    "commit": "$FOSSILIZE_COMMIT",
+    "layer": "lib/libVkLayer_fossilize.so",
+    "replayer": "bin/fossilize-replay"
+  },
   "loader": "lib/wine/aarch64-unix/wine",
   "server": "bin/wineserver",
   "libraryPath": ["lib"],
@@ -388,6 +399,7 @@ DXVK_COMMIT=$DXVK_COMMIT
 VKD3D_VERSION=$VKD3D_VERSION
 VKD3D_COMMIT=$VKD3D_COMMIT
 MESA_VERSION=$MESA_VERSION
+FOSSILIZE_COMMIT=$FOSSILIZE_COMMIT
 GSTREAMER_VERSION=$GSTREAMER_VERSION
 FFMPEG_VERSION=$FFMPEG_VERSION
 FONTS_VERSION=$FONTS_VERSION

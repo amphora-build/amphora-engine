@@ -1,0 +1,72 @@
+diff --git a/fossilize_external_replayer_linux.hpp b/fossilize_external_replayer_linux.hpp
+index 828ae86..ef3d534 100644
+--- a/fossilize_external_replayer_linux.hpp
++++ b/fossilize_external_replayer_linux.hpp
+@@ -608,12 +608,25 @@ void ExternalReplayer::Impl::start_replayer_process(const ExternalReplayer::Opti
+ 		argv.push_back(options.external_replayer_path);
+ 	else
+ 	{
+-#ifdef __linux__
++#ifdef __ANDROID__
++		const char *replay_self = getenv("FOSSILIZE_REPLAY_SELF");
++		if (replay_self && *replay_self)
++		{
++			argv.push_back("/system/bin/linker64");
++			argv.push_back(replay_self);
++		}
++		else
++		{
++			self_path = "/proc/self/exe";
++			argv.push_back(self_path.c_str());
++		}
++#elif defined(__linux__)
+ 		self_path = "/proc/self/exe";
++		argv.push_back(self_path.c_str());
+ #else
+ 		self_path = Path::get_executable_path();
+-#endif
+ 		argv.push_back(self_path.c_str());
++#endif
+ 	}
+ 
+ 	for (unsigned i = 0; i < options.num_databases; i++)
+@@ -884,6 +897,16 @@ static bool create_low_priority_autogroup()
+ 
+ bool ExternalReplayer::Impl::start(const ExternalReplayer::Options &options)
+ {
++#ifdef __ANDROID__
++	char shm_name[256];
++	sprintf(shm_name, "fossilize-external-%d-%d", getpid(), shm_index.fetch_add(1, std::memory_order_relaxed));
++	fd = (int)syscall(SYS_memfd_create, shm_name, 0);
++	if (fd < 0)
++	{
++		LOGE("Failed to create memfd shared memory (errno=%d).\n", errno);
++		return false;
++	}
++#else
+ 	char shm_name[256];
+ 	sprintf(shm_name, "/fossilize-external-%d-%d", getpid(), shm_index.fetch_add(1, std::memory_order_relaxed));
+ 	fd = shm_open(shm_name, O_RDWR | O_CREAT | O_EXCL, 0600);
+@@ -892,6 +915,7 @@ bool ExternalReplayer::Impl::start(const ExternalReplayer::Options &options)
+ 		LOGE("Failed to create shared memory.\n");
+ 		return false;
+ 	}
++#endif
+ 
+ 	// Reserve 4 kB for control data, and 64 kB for a cross-process SHMEM ring buffer.
+ 	shm_block_size = 64 * 1024 + 4 * 1024;
+@@ -930,12 +954,14 @@ bool ExternalReplayer::Impl::start(const ExternalReplayer::Options &options)
+ 		return false;
+ 	}
+ 
++#ifndef __ANDROID__
+ 	// Now that we have mapped, makes sure the SHM segment gets deleted when our processes go away.
+ 	if (shm_unlink(shm_name) < 0)
+ 	{
+ 		LOGE("Failed to unlink shared memory segment.\n");
+ 		return false;
+ 	}
++#endif
+ 
+ 	int fds[2];
+ 	if (pipe(fds) < 0)

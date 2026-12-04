@@ -1,0 +1,88 @@
+diff --git a/cli/device.cpp b/cli/device.cpp
+index 05e6e73..8f4da5b 100644
+--- a/cli/device.cpp
++++ b/cli/device.cpp
+@@ -22,6 +22,10 @@
+ 
+ #include "device.hpp"
+ #include "logging.hpp"
++#ifdef __ANDROID__
++#include <dlfcn.h>
++#include <stdlib.h>
++#endif
+ #include <vector>
+ #include <algorithm>
+ #include <string.h>
+@@ -273,6 +277,72 @@ bool VulkanDevice::init_device(const Options &opts)
+ 		return true;
+ 	}
+ 
++#ifdef __ANDROID__
++	const char *hal_path = getenv("WINE_ANDROID_VULKAN_HAL");
++	if (hal_path && *hal_path)
++	{
++		struct hw_module;
++		struct hw_device
++		{
++			uint32_t tag;
++			uint32_t version;
++			struct hw_module *module;
++			uint64_t reserved[12];
++			int (*close)(struct hw_device *);
++		};
++		struct hw_module_methods
++		{
++			int (*open)(const struct hw_module *, const char *, struct hw_device **);
++		};
++		struct hw_module
++		{
++			uint32_t tag;
++			uint16_t module_api_version;
++			uint16_t hal_api_version;
++			const char *id;
++			const char *name;
++			const char *author;
++			const struct hw_module_methods *methods;
++			void *dso;
++			uint64_t reserved[32 - 7];
++		};
++		struct hwvulkan_device
++		{
++			struct hw_device common;
++			PFN_vkEnumerateInstanceExtensionProperties EnumerateInstanceExtensionProperties;
++			PFN_vkCreateInstance CreateInstance;
++			PFN_vkGetInstanceProcAddr GetInstanceProcAddr;
++		};
++		void *handle = dlopen(hal_path, RTLD_NOW | RTLD_LOCAL);
++		if (!handle)
++		{
++			LOGE("Failed to dlopen Vulkan HAL %s: %s\n", hal_path, dlerror());
++			return false;
++		}
++		const auto *mod = reinterpret_cast<const hw_module *>(dlsym(handle, "HMI"));
++		if (!mod || mod->tag != 0x48574d54u || !mod->id || strcmp(mod->id, "vulkan") != 0 ||
++		    !mod->methods || !mod->methods->open)
++		{
++			LOGE("%s is not a valid Android Vulkan HAL module.\n", hal_path);
++			return false;
++		}
++		hw_device *dev = nullptr;
++		if (mod->methods->open(mod, "vk0", &dev) != 0 || !dev || dev->tag != 0x48574454u)
++		{
++			LOGE("Failed to open vk0 on %s.\n", hal_path);
++			return false;
++		}
++		auto gpa = reinterpret_cast<hwvulkan_device *>(dev)->GetInstanceProcAddr;
++		if (!gpa)
++		{
++			LOGE("%s has no GetInstanceProcAddr.\n", hal_path);
++			return false;
++		}
++		LOGI("Loaded Android Vulkan HAL %s from %s\n", mod->name ? mod->name : "?", hal_path);
++		volkInitializeCustom(gpa);
++	}
++	else
++#endif
+ 	if (volkInitialize() != VK_SUCCESS)
+ 	{
+ 		LOGE("volkInitialize failed.\n");

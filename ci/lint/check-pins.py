@@ -113,6 +113,12 @@ def main() -> int:
     if f"/{cjk_commit}/" not in cjk_src:
         errors.append(f"fonts/noto-cjk.bst: source {cjk_src} does not match CJK_FONTS_COMMIT {cjk_commit}")
 
+    fossilize = load("elements/tools/fossilize.bst")
+    fossilize_ref = next(s["ref"] for s in fossilize["sources"] if s.get("kind") == "git")
+    fossilize_env = fossilize["environment"]["FOSSILIZE_COMMIT"]
+    if fossilize_ref != fossilize_env:
+        errors.append(f"tools/fossilize.bst: ref {fossilize_ref} != FOSSILIZE_COMMIT {fossilize_env}")
+
     # Media stack versions: runtime.bst env must match every GStreamer/FFmpeg element tarball.
     gst_ver = str(runtime["environment"]["GSTREAMER_VERSION"])
     for gst_rel in (
