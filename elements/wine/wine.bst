@@ -45,7 +45,7 @@ sources:
 - kind: git
   url: amphora:proton-wine.git
   track: amphora/exp-11.0-20261123b
-  ref: e61d4d2cf8c5c4e69111b1dbef01374b1f37a2dc
+  ref: 075ff51b5602e5651caa98f4f8bdc1dd9be854b8
   checkout-submodules: false
 
 environment:

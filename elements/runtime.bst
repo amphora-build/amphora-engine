@@ -22,6 +22,8 @@ depends:
   type: build
 - filename: mesa/wgl.bst
   type: build
+- filename: tools/fossilize.bst
+  type: build
 - filename: fonts/liberation.bst
   type: build
 - filename: fonts/noto-cjk.bst
@@ -58,11 +60,12 @@ environment:
   VKD3D_ROOT: /opt/vkd3d-proton
   TURNIP_ROOT: /opt/turnip
   MESA_WGL_ROOT: /opt/mesa-wgl
+  FOSSILIZE_ROOT: /opt/fossilize
   FONTS_ROOT: /opt/fonts
   OUTPUT_DIR: "%{install-root}/artifacts"
   # Must match the git source ref of wine/wine.bst (BuildStream strips .git,
   # so the build cannot ask). ci/lint/check-pins.py enforces it.
-  WINE_COMMIT: e61d4d2cf8c5c4e69111b1dbef01374b1f37a2dc
+  WINE_COMMIT: 075ff51b5602e5651caa98f4f8bdc1dd9be854b8
   WINE_UPSTREAM_TAG: experimental-11.0-20261123b
   GSTREAMER_VERSION: "1.26.1"
   FFMPEG_VERSION: "7.1.1"
