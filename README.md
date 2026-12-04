@@ -4,7 +4,7 @@
   <strong>English</strong> &nbsp;·&nbsp; <a href="README_ZH.md">简体中文</a>
 </p>
 
-Hermetic **BuildStream 2.8** build system for [Amphora](https://github.com/amphora-dev/amphora)'s Android device runtime — cross-compiling Valve **Proton 11** (`aarch64` Bionic + `arm64ec`/`i386` PE), **FEX-Emu**, **DXVK 3.1.1**, **vkd3d-proton**, **Mesa Turnip 26.3.1** (+ WGL/Zink OpenGL), **GStreamer 1.26.1 / FFmpeg 7.1.1**, **GnuTLS 3.8.11**, and static CJK fonts into a single deterministic **81.9 MiB `.tar.xz`** archive (`573.2 MiB` unpacked, 1,799 files).
+Hermetic **BuildStream 2.8** build system for [Amphora](https://github.com/amphora-dev/amphora)'s Android device runtime — cross-compiling Valve **Proton 11** (`aarch64` Bionic + `arm64ec`/`i386` PE), **FEX-Emu**, **DXVK 3.1.1**, **vkd3d-proton**, **Mesa Turnip 26.3.1** (+ WGL/Zink OpenGL), **Fossilize** (loaderless Vulkan layer + Turnip HAL replayer), **GStreamer 1.26.1 / FFmpeg 7.1.1**, **GnuTLS 3.8.11**, and static CJK fonts into a single deterministic **82.3 MiB `.tar.xz`** archive (`575.7 MiB` unpacked, 1,801 files).
 
 - Design decisions & hardware evidence: [`amphora-dev/amphora`](https://github.com/amphora-dev/amphora) (`docs/research/12-REWRITE-DESIGN.md`, `docs/TRACKING.md`)
 - Shared immutable toolchain junction: [`amphora-dev/buildstream-sdk`](https://github.com/amphora-dev/buildstream-sdk)
@@ -24,7 +24,8 @@ Hermetic **BuildStream 2.8** build system for [Amphora](https://github.com/ampho
 - **Integrity Gates**: Every build checks zero-byte files, valid `MZ` PE headers, and **H6 SONAME isolation** against `scripts/android-system-libs.txt` (1,068 Android 16 system libraries — zero `libandroid.so` leakage).
 - **Graphics Stack**:
   - **DXVK (`9e57fa0`) & vkd3d-proton (`30b0eb9`)**: Pinned to the Proton tag submodules (`lib/wine/{dxvk,vkd3d-proton}/{aarch64,i386}-windows`; 64-bit built as ARM64EC via upstream `llvm-mingw`).
-  - **Mesa Turnip (`26.3.1`)**: KGSL-only Android Vulkan HAL (`lib/libvulkan_freedreno.so`) loaded directly via `WINE_ANDROID_VULKAN_HAL`, patched for QTI snapalloc UBWC (`elements/mesa/patches/`).
+  - **Mesa Turnip (`26.3.1`)**: KGSL-only Android Vulkan HAL (`lib/libvulkan_freedreno.so`) loaded directly via `WINE_ANDROID_VULKAN_HAL`, patched for QTI snapalloc UBWC and Adreno 7xx `CP_REG_RMW` `TP_UBWC_FLAG_HINT` preservation (`elements/mesa/patches/`).
+  - **Fossilize (`556da9ff`)**: Loaderless `libVkLayer_fossilize.so` chained in `wineandroid.drv` + `memfd_create` multi-process `fossilize-replay` targeting Turnip HAL directly (`elements/tools/fossilize.bst`).
   - **Mesa Lavapipe (`mesa/lavapipe.bst`)**: Built independently by `.github/workflows/lavapipe.yml` solely for cloud Arm `device-smoke` CI (**never bundled** in `runtime.bst`, D4).
 
 ---
@@ -33,7 +34,7 @@ Hermetic **BuildStream 2.8** build system for [Amphora](https://github.com/ampho
 
 ```text
 runtime.bst                     Strip, 16 KB check, H6 sys-lib gate, manifest, .tar.xz (scripts/runtime.sh)
-├── wine/wine.bst               Proton 11 + wineandroid UBWC + Android fsync + wineaaudio + winebus + dnsapi
+├── wine/wine.bst               Proton 11 + wineandroid (UBWC, present_wait{,2}, Fossilize layer, 3D present timestamps) + Android fsync + wineaaudio + winebus + dnsapi
 │   ├── libs/freetype.bst       Target FreeType (+ wine/host-freetype for sfnt2fon)
 │   ├── libs/gnutls.bst         GnuTLS 3.8.11 (nettle + gmp) for bcrypt / secur32 TLS
 │   ├── libs/media.bst          GLib 2.82.4 + LGPL FFmpeg 7.1.1 (NEON dav1d) + GStreamer 1.26.1
@@ -43,6 +44,7 @@ runtime.bst                     Strip, 16 KB check, H6 sys-lib gate, manifest, .
 ├── vkd3d-proton/vkd3d-proton.bst  vkd3d-proton D3D12 (scripts/d3d.sh)
 ├── mesa/turnip.bst             Mesa 26.3.1 Turnip KGSL HAL (mesa/glslang.bst 16.5.0)
 ├── mesa/wgl.bst                Mesa WGL / Zink OpenGL (opengl32.dll + libgallium_wgl.dll)
+├── tools/fossilize.bst         Valve Fossilize 556da9ff (libVkLayer_fossilize.so + Turnip HAL fossilize-replay)
 ├── fonts/{liberation,noto-cjk}.bst  Liberation + YaHei-metric static Noto Sans CJK 2.004 TTC
 └── sdk/toolchain.bst           Host SDK + Android NDK r29 + llvm-mingw (junction: buildstream-sdk.bst)
 ```

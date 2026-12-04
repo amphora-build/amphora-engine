@@ -4,7 +4,7 @@
   <a href="README.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong>
 </p>
 
-[Amphora](https://github.com/amphora-dev/amphora) 设备端运行时的可复现 **BuildStream 2.8** 构建仓库：从源码交叉编译 Valve **Proton 11**（`aarch64` Bionic + `arm64ec`/`i386` PE）、**FEX-Emu**、**DXVK 3.1.1**、**vkd3d-proton**、**Mesa Turnip 26.3.1**（+ WGL/Zink OpenGL）、**GStreamer 1.26.1 / FFmpeg 7.1.1**、**GnuTLS 3.8.11** 与静态 CJK 字体，打成确定性 **`81.9 MiB` `.tar.xz`** 归档（解包 `573.2 MiB`，1,799 文件）。
+[Amphora](https://github.com/amphora-dev/amphora) 设备端运行时的可复现 **BuildStream 2.8** 构建仓库：从源码交叉编译 Valve **Proton 11**（`aarch64` Bionic + `arm64ec`/`i386` PE）、**FEX-Emu**、**DXVK 3.1.1**、**vkd3d-proton**、**Mesa Turnip 26.3.1**（+ WGL/Zink OpenGL）、**Fossilize**（无 Loader Vulkan 层 + Turnip HAL 离线重放器）、**GStreamer 1.26.1 / FFmpeg 7.1.1**、**GnuTLS 3.8.11** 与静态 CJK 字体，打成确定性 **`82.3 MiB` `.tar.xz`** 归档（解包 `575.7 MiB`，1,801 文件）。
 
 - 设计决策与真机证据：[`amphora-dev/amphora`](https://github.com/amphora-dev/amphora)（`docs/research/12-REWRITE-DESIGN.md`、`docs/TRACKING.md`）
 - 共享工具链基座：[`amphora-dev/buildstream-sdk`](https://github.com/amphora-dev/buildstream-sdk)
@@ -22,7 +22,8 @@
 - **完整性门禁**：构建期强制校验零字节文件、`MZ` PE 头与 **H6 平台库碰撞检查**（对照 `scripts/android-system-libs.txt` 的 1,068 个 Android 16 系统库，确保零 `libandroid.so` 污染）。
 - **图形栈**：
   - **DXVK (`9e57fa0`) / vkd3d-proton (`30b0eb9`)**：跟 Proton tag 子模块走（64 位按上游 `llvm-mingw` 编为 ARM64EC）。
-  - **Turnip (`26.3.1`)**：仅 KGSL 后端的 `lib/libvulkan_freedreno.so`，由 `wineandroid.drv` 直接 `dlopen`（`WINE_ANDROID_VULKAN_HAL`），附高通 snapalloc UBWC 补丁（`elements/mesa/patches/`）。
+  - **Turnip (`26.3.1`)**：仅 KGSL 后端的 `lib/libvulkan_freedreno.so`，由 `wineandroid.drv` 直接 `dlopen`（`WINE_ANDROID_VULKAN_HAL`），附高通 snapalloc UBWC 与 Adreno 7xx `CP_REG_RMW` 保留 `TP_UBWC_FLAG_HINT` 补丁（`elements/mesa/patches/`）。
+  - **Fossilize (`556da9ff`)**：由 `wineandroid.drv` 免 Loader 串联的 `libVkLayer_fossilize.so` 与直连 Turnip HAL 的 `memfd_create` 多进程 `fossilize-replay`（`elements/tools/fossilize.bst`）。
   - **Lavapipe (`mesa/lavapipe.bst`)**：由 `.github/workflows/lavapipe.yml` 独立构建，仅用于云端 `device-smoke` CI，**不进 `runtime.bst`**（D4）。
 
 ---
@@ -31,7 +32,7 @@
 
 ```text
 runtime.bst                     strip、16 KB 校验、H6 系统库门禁、manifest 与 .tar.xz（scripts/runtime.sh）
-├── wine/wine.bst               Proton 11 + wineandroid UBWC + Android fsync + wineaaudio + winebus + dnsapi
+├── wine/wine.bst               Proton 11 + wineandroid（UBWC、`present_wait{,2}`、Fossilize 层、3D 帧时间戳）+ Android fsync + wineaaudio + winebus + dnsapi
 │   ├── libs/freetype.bst       目标 FreeType（+ 宿主 wine/host-freetype 供 sfnt2fon）
 │   ├── libs/gnutls.bst         GnuTLS 3.8.11（nettle + gmp；供 bcrypt / secur32 TLS）
 │   ├── libs/media.bst          GLib 2.82.4 + LGPL FFmpeg 7.1.1（NEON dav1d）+ GStreamer 1.26.1
@@ -41,6 +42,7 @@ runtime.bst                     strip、16 KB 校验、H6 系统库门禁、mani
 ├── vkd3d-proton/vkd3d-proton.bst  vkd3d-proton D3D12（scripts/d3d.sh）
 ├── mesa/turnip.bst             Mesa 26.3.1 Turnip KGSL HAL（mesa/glslang.bst 16.5.0）
 ├── mesa/wgl.bst                Mesa WGL / Zink 桌面 OpenGL（opengl32.dll + libgallium_wgl.dll）
+├── tools/fossilize.bst         Valve Fossilize 556da9ff（libVkLayer_fossilize.so + Turnip HAL fossilize-replay）
 ├── fonts/{liberation,noto-cjk}.bst  Liberation + 雅黑度量静态 Noto Sans CJK 2.004 TTC
 └── sdk/toolchain.bst           宿主 SDK + NDK r29 + llvm-mingw（junction: buildstream-sdk.bst）
 ```
