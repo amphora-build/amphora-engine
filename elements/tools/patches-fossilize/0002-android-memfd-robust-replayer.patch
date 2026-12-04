@@ -70,3 +70,56 @@ index 828ae86..ef3d534 100644
  
  	int fds[2];
  	if (pipe(fds) < 0)
+diff --git a/fossilize_db.cpp b/fossilize_db.cpp
+index a3f3585..b91d8c2 100644
+--- a/fossilize_db.cpp
++++ b/fossilize_db.cpp
+@@ -30,6 +30,9 @@
+ #include <sys/mman.h>
+ #include <sys/stat.h>
+ #include <fcntl.h>
++#ifdef __ANDROID__
++#include <sys/syscall.h>
++#endif
+ #endif
+ 
+ #include "fossilize_db.hpp"
+@@ -363,8 +366,13 @@ intptr_t DatabaseInterface::export_metadata_to_os_handle(const char *name)
+ 
+ 	UnmapViewOfFile(mapped);
+ 	return reinterpret_cast<intptr_t>(mapping_handle);
+-#elif !defined(ANDROID)
++#else
++#ifdef __ANDROID__
++	const char *memfd_name = (name && name[0] == '/') ? (name + 1) : (name ? name : "fossilize-meta");
++	int fd = (int)syscall(SYS_memfd_create, memfd_name, 0);
++#else
+ 	int fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
++#endif
+ 	if (fd < 0)
+ 	{
+ 		LOGE_LEVEL("Failed to create shared memory.\n");
+@@ -371,12 +379,14 @@ intptr_t DatabaseInterface::export_metadata_to_os_handle(const char *name)
+ 		return invalid_metadata_handle();
+ 	}
+ 
++#ifndef __ANDROID__
+ 	if (shm_unlink(name) < 0)
+ 	{
+ 		LOGE_LEVEL("Failed to unlink SHM block.\n");
+ 		close(fd);
+ 		return invalid_metadata_handle();
+ 	}
++#endif
+ 
+ 	if (ftruncate(fd, size) < 0)
+ 	{
+@@ -403,8 +413,6 @@ intptr_t DatabaseInterface::export_metadata_to_os_handle(const char *name)
+ 
+ 	munmap(mapped, size);
+ 	return intptr_t(fd);
+-#else
+-	return invalid_metadata_handle();
+ #endif
+ }
+ 
