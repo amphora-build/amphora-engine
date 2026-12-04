@@ -22,8 +22,6 @@ depends:
   type: build
 - filename: mesa/wgl.bst
   type: build
-- filename: tools/fossilize.bst
-  type: build
 - filename: fonts/liberation.bst
   type: build
 - filename: fonts/noto-cjk.bst
@@ -60,7 +58,6 @@ environment:
   VKD3D_ROOT: /opt/vkd3d-proton
   TURNIP_ROOT: /opt/turnip
   MESA_WGL_ROOT: /opt/mesa-wgl
-  FOSSILIZE_ROOT: /opt/fossilize
   FONTS_ROOT: /opt/fonts
   OUTPUT_DIR: "%{install-root}/artifacts"
   # Must match the git source ref of wine/wine.bst (BuildStream strips .git,
