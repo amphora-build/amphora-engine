@@ -1,0 +1,69 @@
+From: Amphora <amphora@users.noreply.github.com>
+Subject: [PATCH] tu/kgsl: preserve TPL1_DBG_ECO_CNTL1.TP_UBWC_FLAG_HINT via CP_REG_RMW
+
+On Adreno 7xx devices using KGSL (Android), TPL1_DBG_ECO_CNTL1 bit 18
+(TP_UBWC_FLAG_HINT) is a non-context-saved global register that must match
+the value programmed by the system Qualcomm graphics blob (SurfaceFlinger /
+HWUI). When Turnip overwrites bit 18 with a different value (for example,
+Adreno 740 defaults to 0 for older v6xx blobs, while newer Android 15 OEM
+firmware such as Samsung One UI 7 programs 1), Turnip and the host blob
+toggle bit 18 back and forth across submissions, causing severe periodic
+black-tile UBWC corruption in Turnip-rendered 3D scenes.
+
+Instead of guessing per-device or forcing a fixed value that breaks either
+old or new vendor firmware, use CP_REG_RMW on KGSL to program the remaining
+bits of TPL1_DBG_ECO_CNTL1 while preserving bit 18 as configured by the
+host driver, matching how A750 and A8xx inherit host configuration. Linux
+drm/msm behavior is unchanged, and an explicit
+FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=0/1 override still forces the
+requested value.
+
+Hardware-verified on KGSL with Unigine Heaven 4.0 DX11 (no env vars):
+- Galaxy S23 (Adreno 740, Android 15 / One UI 7, host bit18=1): corruption
+  completely eliminated at full UBWC speed (41.9 FPS vs 27.8 FPS noubwc).
+- Galaxy S23 Ultra (Adreno 740, Android 13 / One UI 5, host bit18=0): clean.
+- Galaxy Tab S8 Ultra (Adreno 730, Android 13, host bit18=0): clean.
+---
+diff -ruN orig/src/freedreno/vulkan/tu_cmd_buffer.cc mod/src/freedreno/vulkan/tu_cmd_buffer.cc
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc	2026-11-18 23:56:09.000000000 +0800
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc	2026-12-04 20:18:19.786130043 +0800
+@@ -2211,6 +2211,13 @@
+                         : 0);
+             break;
+          case REG_A6XX_TPL1_DBG_ECO_CNTL1:
++            if (phys_dev->preserve_tp_ubwc_flag_hint) {
++               tu_cs_emit_pkt7(cs, CP_REG_RMW, 3);
++               tu_cs_emit(cs, CP_REG_RMW_0_DST_REG(REG_A6XX_TPL1_DBG_ECO_CNTL1));
++               tu_cs_emit(cs, A6XX_TPL1_DBG_ECO_CNTL1_TP_UBWC_FLAG_HINT);
++               tu_cs_emit(cs, value & ~A6XX_TPL1_DBG_ECO_CNTL1_TP_UBWC_FLAG_HINT);
++               continue;
++            }
+             value = (value & ~A6XX_TPL1_DBG_ECO_CNTL1_TP_UBWC_FLAG_HINT) |
+                     (phys_dev->info->props.enable_tp_ubwc_flag_hint
+                         ? A6XX_TPL1_DBG_ECO_CNTL1_TP_UBWC_FLAG_HINT
+diff -ruN orig/src/freedreno/vulkan/tu_device.cc mod/src/freedreno/vulkan/tu_device.cc
+--- a/src/freedreno/vulkan/tu_device.cc	2026-11-18 23:56:09.000000000 +0800
++++ b/src/freedreno/vulkan/tu_device.cc	2026-12-04 20:18:19.785667871 +0800
+@@ -1714,6 +1714,10 @@
+    }
+ 
+    const struct fd_dev_info info = fd_dev_info(&device->dev_id);
++   const char *fd_features = getenv("FD_DEV_FEATURES");
++   device->preserve_tp_ubwc_flag_hint =
++      is_kgsl(instance) &&
++      !(fd_features && strstr(fd_features, "enable_tp_ubwc_flag_hint"));
+    assert(info.chip);
+ 
+    /* Print a suffix if raytracing is disabled by the SW fuse, in an attempt
+diff -ruN orig/src/freedreno/vulkan/tu_device.h mod/src/freedreno/vulkan/tu_device.h
+--- a/src/freedreno/vulkan/tu_device.h	2026-11-18 23:56:09.000000000 +0800
++++ b/src/freedreno/vulkan/tu_device.h	2026-12-04 20:18:19.785013406 +0800
+@@ -138,6 +138,8 @@
+    bool has_lazy_bos;
+    /* Whether allocations can be aligned. */
+    bool has_iova_align;
++   /* On KGSL, preserve TPL1_DBG_ECO_CNTL1.TP_UBWC_FLAG_HINT set by the system blob. */
++   bool preserve_tp_ubwc_flag_hint;
+    uint64_t va_start;
+    uint64_t va_size;
+ 

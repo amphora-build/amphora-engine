@@ -16,6 +16,14 @@ description: |
   private flags (0x08000000 = UBWC). Reads int[1] when 'gmsm' is present and
   int[2] otherwise so both linear and UBWC swapchains get the right modifier.
 
+  patches/turnip-kgsl-preserve-tp-ubwc-flag-hint.patch: On KGSL (Android),
+  TPL1_DBG_ECO_CNTL1 bit 18 (TP_UBWC_FLAG_HINT) is a global non-context-saved
+  bit that must match the vendor Qualcomm driver. Use CP_REG_RMW to preserve
+  bit 18 while writing the remaining bits (unless explicitly overridden via
+  FD_DEV_FEATURES), eliminating UBWC tile corruption on Adreno 740 devices
+  running newer Android 15 firmware (e.g. One UI 7) without breaking older
+  v6xx firmware or Adreno 730.
+
   The artifact is /opt/turnip/lib/libvulkan_freedreno.so, unstripped.
 
 depends:
@@ -30,6 +38,8 @@ sources:
   ref: 4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961
 - kind: patch
   path: elements/mesa/patches/gralloc-fallback-qcom-ubwc-without-gmsm.patch
+- kind: patch
+  path: elements/mesa/patches/turnip-kgsl-preserve-tp-ubwc-flag-hint.patch
 # Again as files: their hash goes into the runtime's name (scripts/runtime.sh).
 - kind: local
   path: elements/mesa/patches
