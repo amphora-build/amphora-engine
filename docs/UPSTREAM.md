@@ -5,7 +5,7 @@ copy-pasteable issue/MR description: exact file/commit context, root cause,
 minimal patch summary, and the hardware evidence that justifies it.
 
 Upstream state was re-verified against `ValveSoftware/wine@bleeding-edge`,
-`mesa/mesa@main`, and `FEX-Emu/FEX@main` on 2026-12-05: **all four bugs are
+`mesa/mesa@main`, and `FEX-Emu/FEX@main` on 2026-12-05: **all five bugs are
 still present upstream.**
 
 Full repro data and device logs are tracked in
@@ -19,6 +19,7 @@ Full repro data and device logs are tracked in
 | `elements/mesa/patches/gralloc-fallback-qcom-ubwc-without-gmsm.patch` | `mesa/turnip.bst` | mesa/mesa (`freedreno`) | [Packet 2](#2-mesa-turnipkgsl-ubwc-flag-missed-on-modern-qti-gralloc) | equivalent merged in a release we pin | low (5-line `else if`, one `#ifdef` block) |
 | `elements/mesa/patches/turnip-kgsl-preserve-tp-ubwc-flag-hint.patch` | `mesa/turnip.bst` | mesa/mesa (`freedreno`) | [Packet 3](#3-mesa-turnipkgsl-preserve-tp_ubwc_flag_hint-set-by-host-driver) | equivalent merged in a release we pin | low–medium (`tu_cmd_buffer.cc` sees regular churn; the `magic_regs` switch itself is stable) |
 | `elements/fex/patches/suspend-all-threads-unlock.patch` | `fex/fex.bst` | FEX-Emu/FEX | [Packet 4](#4-fex-suspendallthreads-ab-ba-deadlock-at-process-exit) | equivalent merged upstream | medium (~90 lines × 2 files; `Module.cpp` changes often, `SuspendAllThreads` rarely) |
+| `wine-arm64ec@5bd1d72eabc` — uninitialized/stale `size` in `dns_info_alloc()` | `proton-wine` branch (`dlls/iphlpapi/iphlpapi_main.c`) | winehq/wine + ValveSoftware/wine | [Packet 5](#5-wine-iphlpapi-uninitialized--stale-buffer-size-in-dns_info_alloc) | equivalent merged upstream | trivial |
 | `elements/fex/patches/unixlib-android.patch` | `fex/fex.bst` | — | not upstreamable (Bionic has no librt/`shm_open`) | — | low |
 | `elements/mesa/patches-wgl/detect-arch-mingw-arm64ec.patch` | `mesa/wgl.bst` | mesa/mesa | upstreamable in principle, niche value | — | low |
 | `elements/mesa/patches-wgl/wgl-prefer-rgba8-for-android-swapchain.patch` | `mesa/wgl.bst` | — | Android-specific heuristic, keep local | — | low |
@@ -268,6 +269,91 @@ magic is present (verified 2026-12-05).
 
 ---
 
+## 5. Wine iphlpapi: uninitialized & stale buffer size in `dns_info_alloc()`
+
+**Target:** issue or MR against `winehq/wine` — the buggy code is in
+winehq proper, so it applies verbatim to `ValveSoftware/wine` too.
+**Our fix:** `proton-wine` commit `5bd1d72eabc` *"iphlpapi: Initialize
+buffer size before calling DnsQueryConfig()."*
+**Upstream still broken:** `bleeding-edge` still passes an uninitialized
+then stale `size` to `DnsQueryConfig()` (verified 2026-12-05).
+
+> ### MR: `iphlpapi`: initialize buffer size before calling `DnsQueryConfig()`
+>
+> `dlls/iphlpapi/iphlpapi_main.c:dns_info_alloc()` (~line 1175):
+>
+> ```c
+> char buf[FIELD_OFFSET(DNS_ADDR_ARRAY, AddrArray[3])];
+> DWORD err, i, size, attempt, sockaddr_len;   /* size never initialized */
+> ...
+> while (aa)
+> {
+>     if (!(flags & GAA_FLAG_SKIP_DNS_SERVER))
+>     {
+>         servers = (DNS_ADDR_ARRAY *)buf;
+>         for (attempt = 0; attempt < 5; attempt++)
+>         {
+>             err = DnsQueryConfig( query, 0, name, NULL, servers, &size );
+> ```
+>
+> **Root cause — two bugs fixed by one line:**
+>
+> 1. `size` is used uninitialized on the first call. The unix-side
+>    `get_serverlist` (`dlls/dnsapi/libresolv.c`, both the `HAVE_RESOLV`
+>    and `__ANDROID__` variants) reads `*params->len` as the *input
+>    capacity*: `if (!addrs || *params->len < needed) { *params->len =
+>    needed; return addrs ? ERROR_MORE_DATA : ERROR_SUCCESS; }`. A garbage
+>    `size >= needed` therefore bypasses the `ERROR_MORE_DATA` grow-retry,
+>    and `memset(addrs, 0, needed)` plus the `AddrArray[]` writes run past
+>    the 3-slot stack buffer `buf` whenever the resolver returns more than
+>    three servers (`needed = 32 + 64*N` vs. `sizeof(buf) = 224`).
+> 2. Even when the first call gets lucky, the `DnsConfigSearchList`
+>    length probe later in the same loop iteration —
+>    `DnsQueryConfig(DnsConfigSearchList, 0, name, NULL, NULL, &size)` —
+>    always *writes* `*len` when `buffer == NULL` (verified in all three
+>    `get_serverlist`/`get_searchlist` implementations and dnsapi's own
+>    `get_dns_server_list`), leaving `size` = the search-list byte count.
+>    On adapter N+1 `servers` is reset to `buf` but `size` is not, so the
+>    stale length again bypasses the capacity check — no stack garbage
+>    required.
+>
+> **Stack overflow on Android dual-stack Wi-Fi** (`resolv.conf` with 4
+> nameservers, `family = AF_UNSPEC` → `found = 4`, `needed = 288`):
+> `memset()` and the `AddrArray[3]` stores overwrite the neighbouring
+> stack slot; `AddrArray[3].Data.DnsAddrUserDword[0] =
+> sizeof(SOCKADDR_IN)` plants `0x10` over the inlined caller's `luids`
+> pointer, and the process dies in `NsiFreeTable()` →
+> `RtlFreeHeap(0x10)`, faulting at `0x0000000e`. Reproduced running the
+> 32-bit .NET 4.x `osu!install.exe` under Wine Mono 10.4.1 on Galaxy S23
+> (Adreno 740, API 35), S24 (A750, API 34) and S25 Ultra (A830, API 36).
+>
+> **Patch:**
+>
+> ```diff
+>          servers = (DNS_ADDR_ARRAY *)buf;
+> +        size = sizeof(buf);
+>          for (attempt = 0; attempt < 5; attempt++)
+> ```
+>
+> Placed inside the `while (aa)` loop it fixes both the uninitialized
+> first call and the stale per-adapter value. (The retry loop itself is
+> already correct: after `ERROR_MORE_DATA`, `size` holds the
+> `malloc()`'d capacity.) A regression test is impractical — the trigger
+> needs >3 configured DNS servers, which the test cannot control
+> portably.
+>
+> **Runtime mitigation already shipped (A/B verified on Galaxy S24):** the
+> Amphora SDK caps `resolv.conf` at 3 nameservers (`MAX_SERVERS = 3`,
+> matching glibc `MAXNS`), keeping `needed <= sizeof(buf)` on-device.
+> Controlled A/B on Galaxy S24 (`e1q`, Android 14, 4 Wi-Fi DNS servers):
+> `20261205-080250` crashed 3/3 (S23/S24/S25 Ultra) in `iphlpapi` →
+> `NsiFreeTable(0x10)` at `0x0000000e`; with `MAX_SERVERS = 3`
+> (`20261205-081510`), `iphlpapi`/`nsi`/`dnsapi` + TLS completed without
+> crashing. This is a compatible mitigation for `m3.22`, not a substitute
+> for fixing `dns_info_alloc()` upstream.
+
+---
+
 ## Submission checklist (per packet)
 
 - [ ] Rebase our patch onto the current upstream pin before posting
@@ -278,5 +364,7 @@ magic is present (verified 2026-12-05).
       from physical devices, not emulation.
 - [ ] When the upstream fix lands in a release we pin: drop the patch file,
       update the element comment, and tick the row off the inventory table.
-- [ ] For the Wine packet: file it against `ValveSoftware/wine` /
-      Proton issue tracker — the header is Valve-only; winehq never had it.
+- [ ] For Packet 1: file it against `ValveSoftware/wine` /
+      Proton issue tracker — the header is Valve-only; winehq never had
+      it. Packet 5 is winehq code, so it can go to `winehq/wine` directly
+      and will flow into Valve's tree.
