@@ -17,12 +17,12 @@
 #
 # Environment:
 #   ANDROID_SERIAL   the device, as for adb
-#   AMPHORA_PACKAGE  default app.amphora
+#   AMPHORA_PACKAGE  default build.amphora
 #   AMPHORA_VM       OrbStack machine with the build, default bst-amd64
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PACKAGE="${AMPHORA_PACKAGE:-app.amphora}"
+PACKAGE="${AMPHORA_PACKAGE:-build.amphora}"
 OUT="$ROOT/out/dev-push"
 REMOTE=/data/local/tmp/amphora-dev-push
 
