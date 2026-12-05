@@ -144,7 +144,9 @@ magic is present (verified 2026-12-05).
 >
 > Both legacy (`gmsm` at `int[0]`, flags at `int[1]`) and modern layouts are
 > handled; linear (`0xb00`) and UBWC (`0x10000b00`) buffers each get the
-> right modifier.
+> right modifier. Upstream `u_gralloc_fallback` also serves non-QCOM GPUs,
+> so the submitted MR must guard the `int[2]` fallback to QCOM/Adreno
+> (e.g. a KGSL/msm driver check) rather than apply it to every handle.
 >
 > **Hardware verification** (KGSL, Mesa 26.3.1, Turnip HAL loaded directly by
 > the app — Lenovo Legion Y700, Adreno 830, Android 16/API 36): with the
@@ -299,9 +301,9 @@ then stale `size` to `DnsQueryConfig()` (verified 2026-12-05).
 > **Root cause — two bugs fixed by one line:**
 >
 > 1. `size` is used uninitialized on the first call. The unix-side
->    `get_serverlist` (`dlls/dnsapi/libresolv.c`, both the `HAVE_RESOLV`
->    and `__ANDROID__` variants) reads `*params->len` as the *input
->    capacity*: `if (!addrs || *params->len < needed) { *params->len =
+>    `get_serverlist` (`dlls/dnsapi/libresolv.c`, both the
+>    `HAVE_RES_GETSERVERS` and `_res` variants) reads `*params->len` as the
+>    *input capacity*: `if (!addrs || *params->len < needed) { *params->len =
 >    needed; return addrs ? ERROR_MORE_DATA : ERROR_SUCCESS; }`. A garbage
 >    `size >= needed` therefore bypasses the `ERROR_MORE_DATA` grow-retry,
 >    and `memset(addrs, 0, needed)` plus the `AddrArray[]` writes run past
@@ -310,8 +312,8 @@ then stale `size` to `DnsQueryConfig()` (verified 2026-12-05).
 > 2. Even when the first call gets lucky, the `DnsConfigSearchList`
 >    length probe later in the same loop iteration —
 >    `DnsQueryConfig(DnsConfigSearchList, 0, name, NULL, NULL, &size)` —
->    always *writes* `*len` when `buffer == NULL` (verified in all three
->    `get_serverlist`/`get_searchlist` implementations and dnsapi's own
+>    always *writes* `*len` when `buffer == NULL` (verified in both
+>    `get_serverlist` implementations, `get_searchlist`, and dnsapi's own
 >    `get_dns_server_list`), leaving `size` = the search-list byte count.
 >    On adapter N+1 `servers` is reset to `buf` but `size` is not, so the
 >    stale length again bypasses the capacity check — no stack garbage
