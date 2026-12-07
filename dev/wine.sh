@@ -28,7 +28,7 @@
 # the next run.
 #
 # Environment:
-#   WINE_SRC          Wine checkout to build (default: ../wine-arm64ec next to this repo)
+#   WINE_SRC          Wine checkout to build (default: ../proton-wine, fallback ../wine-arm64ec)
 #   AMPHORA_DEV_DIR   state directory on a local Linux filesystem
 #                     (default: ~/.cache/amphora-dev/wine)
 #   AMPHORA_CCACHE    restore (default): merge in what `bst build` stored;
@@ -37,7 +37,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WINE_SRC="${WINE_SRC:-$(cd "$ROOT/.." && pwd)/wine-arm64ec}"
+PARENT_DIR="$(cd "$ROOT/.." && pwd)"
+if [ -z "${WINE_SRC:-}" ]; then
+  if [ -d "$PARENT_DIR/proton-wine" ]; then
+    WINE_SRC="$PARENT_DIR/proton-wine"
+  else
+    WINE_SRC="$PARENT_DIR/wine-arm64ec"
+  fi
+fi
 STATE="${AMPHORA_DEV_DIR:-$HOME/.cache/amphora-dev/wine}"
 SRC="$STATE/src"
 BUILD="$STATE/build"
