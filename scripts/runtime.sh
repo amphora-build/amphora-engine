@@ -40,7 +40,7 @@
 # through /system/bin/linker64.
 set -euo pipefail
 
-: "${WINE_ROOT:?}" "${FEX_ROOT:?}" "${DXVK_ROOT:?}" "${VKD3D_ROOT:?}" "${TURNIP_ROOT:?}" "${MESA_WGL_ROOT:?}" "${FOSSILIZE_ROOT:?}" "${FONTS_ROOT:?}" "${TARGET_SYSROOT:?}" "${OUTPUT_DIR:?}" "${ANDROID_NDK_HOME:?}" "${LLVM_MINGW_ROOT:?}"
+: "${WINE_ROOT:?}" "${FEX_ROOT:?}" "${DXVK_ROOT:?}" "${VKD3D_ROOT:?}" "${TURNIP_ROOT:?}" "${WRAPPER_ROOT:?}" "${MESA_WGL_ROOT:?}" "${FOSSILIZE_ROOT:?}" "${FONTS_ROOT:?}" "${TARGET_SYSROOT:?}" "${OUTPUT_DIR:?}" "${ANDROID_NDK_HOME:?}" "${LLVM_MINGW_ROOT:?}"
 : "${WINE_COMMIT:?}" "${WINE_UPSTREAM_TAG:?}" "${TARGET_TRIPLE:?}" "${GSTREAMER_VERSION:?}" "${FFMPEG_VERSION:?}"
 # Everything in the archive is built for this API level, so it is the floor.
 min_sdk="${TARGET_TRIPLE##*android}"
@@ -85,6 +85,7 @@ for f in lib/wine/aarch64-windows/libarm64ecfex.dll lib/wine/aarch64-windows/lib
 done
 cp -a "$DXVK_ROOT/lib/wine/dxvk" "$VKD3D_ROOT/lib/wine/vkd3d-proton" "$MESA_WGL_ROOT/lib/wine/mesa-wgl" "$STAGE/lib/wine/"
 cp "$TURNIP_ROOT/lib/libvulkan_freedreno.so" "$STAGE/lib/libvulkan_freedreno.so"
+cp "$WRAPPER_ROOT/lib/libvulkan_wrapper.so" "$STAGE/lib/libvulkan_wrapper.so"
 cp "$FOSSILIZE_ROOT/lib/libVkLayer_fossilize.so" "$STAGE/lib/libVkLayer_fossilize.so"
 cp "$FOSSILIZE_ROOT/bin/fossilize-replay" "$STAGE/bin/fossilize-replay"
 # Proton's FEX_Config.json at the tag the Wine follows: FEX's global defaults.
@@ -243,16 +244,31 @@ while IFS= read -r -d '' f; do
   rel="${f#"$STAGE"/}"
   while IFS= read -r needed; do
     [ -n "$needed" ] || continue
+    # H6: never let runtime ELFs link libandroid.so or libandroid_runtime.so directly;
+    # wineandroid.so dlopens libandroid.so only inside the JVM host process (JNI_OnLoad).
+    if [ "$needed" = "libandroid.so" ] || [ "$needed" = "libandroid_runtime.so" ]; then
+      echo "H6: $rel must not have DT_NEEDED '$needed'" >&2
+      exit 1
+    fi
     if [ -n "${shipped_libs[$needed]+x}" ] || [ -n "${ndk_libs[$needed]+x}" ] || [ -n "${wine_unix_libs[$needed]+x}" ]; then
       continue
     fi
-    # Turnip is an Android Vulkan HAL module loaded directly from the runtime.
+    # Turnip and Wrapper are Android Vulkan HAL modules loaded directly from the runtime.
     if [ "$rel" = "lib/libvulkan_freedreno.so" ] && { [ "$needed" = "libcutils.so" ] || [ "$needed" = "libhardware.so" ]; }; then
+      continue
+    fi
+    if [ "$rel" = "lib/libvulkan_wrapper.so" ] && [ "$needed" = "libhardware.so" ]; then
       continue
     fi
     echo "H6: $rel has unexpected DT_NEEDED '$needed'" >&2
     exit 1
   done < <("$NDK_BIN/llvm-readelf" -dW "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+  if [ "$rel" != "lib/wine/aarch64-unix/wineandroid.so" ]; then
+    if grep -aFq "libandroid.so" "$f" || grep -aFq "libandroid_runtime.so" "$f"; then
+      echo "H6: $rel references forbidden libandroid.so / libandroid_runtime.so" >&2
+      exit 1
+    fi
+  fi
 done < <(find "$STAGE" -type f -print0)
 
 # Wine's configure-detected SONAME_* libraries must be provided by $STAGE/lib or NDK.
@@ -287,6 +303,9 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 . "$TURNIP_ROOT/amphora-turnip.env"
 : "${MESA_VERSION:?amphora-turnip.env has no MESA_VERSION}" "${MESA_PATCHES:?amphora-turnip.env has no MESA_PATCHES}"
 # shellcheck source=/dev/null
+. "$WRAPPER_ROOT/amphora-wrapper.env"
+: "${WRAPPER_COMMIT:?amphora-wrapper.env has no WRAPPER_COMMIT}"
+# shellcheck source=/dev/null
 . "$MESA_WGL_ROOT/amphora-mesa-wgl.env"
 : "${MESA_WGL_VERSION:?amphora-mesa-wgl.env has no MESA_WGL_VERSION}" "${MESA_WGL_SCRIPT:?amphora-mesa-wgl.env has no MESA_WGL_SCRIPT}"
 # shellcheck source=/dev/null
@@ -301,8 +320,8 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 # A release is named after its archive and recipes pin it by name and hash, so
 # the name must change with anything that changes the content.
 syslibs_hash="$( ( cd "$STAGE/lib" && LC_ALL=C sha256sum "${syslibs[@]}" "${gst_plugins[@]}" ) | sha256sum | cut -c1-8 )"
-graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nmesa-wgl=%s+%s\nfossilize=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\npe-strip=all\narchive=tar.xz\n' \
-  "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" "$MESA_WGL_VERSION" "$MESA_WGL_SCRIPT" \
+graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nwrapper=%s\nmesa-wgl=%s+%s\nfossilize=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\npe-strip=all\narchive=tar.xz\n' \
+  "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" "$WRAPPER_COMMIT" "$MESA_WGL_VERSION" "$MESA_WGL_SCRIPT" \
   "$FOSSILIZE_COMMIT" "$FOSSILIZE_PATCHES" \
   "$FONTS_VERSION" "$FONTS_HASH" "$CJK_FONTS_VERSION" "$CJK_FONTS_HASH" "$syslibs_hash" |
   sha256sum | cut -c1-8)"
@@ -347,6 +366,8 @@ cat > "$STAGE/amphora-runtime.json" <<JSON
   "mesa": {
     "version": "$MESA_VERSION",
     "vulkanDriver": "lib/libvulkan_freedreno.so",
+    "vulkanWrapper": "lib/libvulkan_wrapper.so",
+    "wrapperCommit": "$WRAPPER_COMMIT",
     "wgl": {
       "dir": "lib/wine/mesa-wgl",
       "dlls": [$(dll_names "$STAGE/lib/wine/mesa-wgl")]
@@ -399,6 +420,7 @@ DXVK_COMMIT=$DXVK_COMMIT
 VKD3D_VERSION=$VKD3D_VERSION
 VKD3D_COMMIT=$VKD3D_COMMIT
 MESA_VERSION=$MESA_VERSION
+WRAPPER_COMMIT=$WRAPPER_COMMIT
 FOSSILIZE_COMMIT=$FOSSILIZE_COMMIT
 GSTREAMER_VERSION=$GSTREAMER_VERSION
 FFMPEG_VERSION=$FFMPEG_VERSION

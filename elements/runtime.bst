@@ -20,6 +20,8 @@ depends:
   type: build
 - filename: mesa/turnip.bst
   type: build
+- filename: mesa/wrapper.bst
+  type: build
 - filename: mesa/wgl.bst
   type: build
 - filename: tools/fossilize.bst
@@ -59,6 +61,7 @@ environment:
   DXVK_ROOT: /opt/dxvk
   VKD3D_ROOT: /opt/vkd3d-proton
   TURNIP_ROOT: /opt/turnip
+  WRAPPER_ROOT: /opt/wrapper
   MESA_WGL_ROOT: /opt/mesa-wgl
   FOSSILIZE_ROOT: /opt/fossilize
   FONTS_ROOT: /opt/fonts

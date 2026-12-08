@@ -119,6 +119,12 @@ def main() -> int:
     if fossilize_ref != fossilize_env:
         errors.append(f"tools/fossilize.bst: ref {fossilize_ref} != FOSSILIZE_COMMIT {fossilize_env}")
 
+    wrapper = load("elements/mesa/wrapper.bst")
+    wrapper_ref = next(s["ref"] for s in wrapper["sources"] if s.get("kind") == "git")
+    wrapper_env = wrapper["environment"]["WRAPPER_COMMIT"]
+    if wrapper_ref != wrapper_env:
+        errors.append(f"mesa/wrapper.bst: ref {wrapper_ref} != WRAPPER_COMMIT {wrapper_env}")
+
     # Media stack versions: runtime.bst env must match every GStreamer/FFmpeg element tarball.
     gst_ver = str(runtime["environment"]["GSTREAMER_VERSION"])
     for gst_rel in (
