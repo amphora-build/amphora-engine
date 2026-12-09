@@ -196,47 +196,21 @@ jobs:
           done
         fi
         if [ "$status" != "RUNNING" ]; then
-          model="$(gcloud compute instances describe "$instance" --project="$project" --zone="$zone" --format='value(scheduling.provisioningModel)' || true)"
-          if [ -n "$model" ] && [ "$model" != "SPOT" ]; then
-            echo "$instance provisioningModel is $model; resetting back to SPOT before start..."
-            gcloud compute instances set-scheduling "$instance" \
-              --project="$project" --zone="$zone" --quiet \
-              --provisioning-model=SPOT \
-              --maintenance-policy=TERMINATE \
-              --instance-termination-action=STOP \
-              --no-restart-on-failure || true
-          fi
-
           started=false
-          boot_model="SPOT"
           for attempt in 1 2; do
             if gcloud compute instances start "$instance" --project="$project" --zone="$zone" --quiet; then
               started=true
               break
             fi
-            echo "::warning::Spot start attempt $attempt failed (capacity or transient error); retrying in 10s..."
+            echo "::warning::Start attempt $attempt for $instance failed; retrying in 10s..."
             sleep 10
           done
 
           if [ "$started" != true ]; then
-            echo "::warning::Spot capacity unavailable for $instance; falling back to on-demand STANDARD on the same VM..."
-            if gcloud compute instances set-scheduling "$instance" \
-              --project="$project" --zone="$zone" --quiet \
-              --provisioning-model=STANDARD \
-              --maintenance-policy=MIGRATE \
-              --clear-instance-termination-action \
-              --restart-on-failure &&
-              gcloud compute instances start "$instance" --project="$project" --zone="$zone" --quiet; then
-              started=true
-              boot_model="STANDARD"
-            fi
-          fi
-
-          if [ "$started" != true ]; then
-            echo "::warning::Could not start $instance (SPOT or STANDARD); falling back to ubuntu-24.04."
+            echo "::warning::Could not start $instance; falling back to ubuntu-24.04."
             fallback
           fi
-          echo "Started $instance in $boot_model mode."
+          echo "Started $instance (on-demand STANDARD)."
           # Give systemd a moment to connect the self-hosted runner service.
           sleep 15
         fi
