@@ -257,6 +257,16 @@ jobs:
       id: build
       run: |
         rm -rf ~/.cache/buildstream/logs
+        # Self-heal persistent git mirrors left with 0-byte loose objects after VM preemption.
+        if [ -d ~/.cache/buildstream/sources/git ]; then
+          for repo in ~/.cache/buildstream/sources/git/*; do
+            [ -d "$repo/objects" ] || continue
+            if [ -n "$(find "$repo/objects" -type f -empty -print -quit 2>/dev/null)" ]; then
+              echo "::warning::Removing corrupt git mirror $repo (empty loose object)"
+              rm -rf "$repo"
+            fi
+          done
+        fi
         # Each heavy C++ element (Wine, DXVK, vkd3d-proton, Mesa WGL) already
         # saturates the runner via JOBS; running 4 builders concurrently can
         # OOM when multiple components rebuild in the same commit.
