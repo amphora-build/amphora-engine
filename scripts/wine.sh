@@ -169,7 +169,7 @@ configure_flags=(
   --without-alsa --without-capi --without-coreaudio --without-cups --without-dbus
   --with-ffmpeg --without-fontconfig --without-gettext --with-gettextpo=no
   --with-gnutls --without-gphoto --without-gssapi --with-gstreamer
-  --without-inotify --without-krb5 --without-netapi --without-opencl --without-oss
+  --with-inotify --without-krb5 --without-netapi --without-opencl --without-oss
   --without-pcap --without-pcsclite --without-piper --without-pulse --without-sane
   --without-sdl --without-udev --without-unwind --without-usb --without-v4l2
   --without-vosk --with-vulkan --without-wayland --without-x
