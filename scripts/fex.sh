@@ -71,8 +71,9 @@ install_tree() {
     DESTDIR="$INSTALL_ROOT" cmake --install "$OUT/$tree"
   done
 
-  local root="$INSTALL_ROOT$FEX_PREFIX" f
-  printf 'FEX_VERSION=%s\nFEX_COMMIT=%s\n' "$FEX_DESCRIBE" "$FEX_COMMIT" > "$root/amphora-fex.env"
+  local root="$INSTALL_ROOT$FEX_PREFIX" f patches
+  patches="$(find "$SRC/.bst/patches" -type f -name '*.patch' | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-8)"
+  printf 'FEX_VERSION=%s\nFEX_COMMIT=%s\nFEX_PATCHES=%s\n' "$FEX_DESCRIBE" "$FEX_COMMIT" "$patches" > "$root/amphora-fex.env"
   for f in \
     lib/wine/aarch64-windows/libarm64ecfex.dll \
     lib/wine/aarch64-windows/libwow64fex.dll \

@@ -1,0 +1,14 @@
+--- a/Source/Windows/Common/CPUFeatures.cpp
++++ b/Source/Windows/Common/CPUFeatures.cpp
+@@ -130,8 +130,9 @@ CPUFeatures::CPUFeatures(FEXCore::Context::Context& CTX) {
+   CpuInfo.ProcessorRevision = (FamilyIdentifier & 0xf0000) >> 4;                                // Extended Model
+   CpuInfo.ProcessorRevision |= (FamilyIdentifier & 0xf0) << 4;                                  // Model
+   CpuInfo.ProcessorRevision |= FamilyIdentifier & 0xf;                                          // Stepping
+-  // 8-bits in CPUID 01.ebx for up to 256 cores.
+-  CpuInfo.MaximumProcessors = ((CPUIDResult01.ebx >> 16) & 0xFF) + 1;
++  // CPUID 01.ebx[23:16] is already the 1-based logical processor count (Intel SDM; FEX CPUID Function_01h puts Cores << 16).
++  const auto MaxProcessors = (CPUIDResult01.ebx >> 16) & 0xFF;
++  CpuInfo.MaximumProcessors = MaxProcessors ? MaxProcessors : 1;
+ }
+ 
+ bool CPUFeatures::IsFeaturePresent(uint32_t Feature) {

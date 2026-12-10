@@ -292,7 +292,7 @@ version="${WINE_VERSION:?amphora-wine.env has no WINE_VERSION}"
 commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 # shellcheck source=/dev/null
 . "$FEX_ROOT/amphora-fex.env"
-: "${FEX_VERSION:?amphora-fex.env has no FEX_VERSION}" "${FEX_COMMIT:?amphora-fex.env has no FEX_COMMIT}"
+: "${FEX_VERSION:?amphora-fex.env has no FEX_VERSION}" "${FEX_COMMIT:?amphora-fex.env has no FEX_COMMIT}" "${FEX_PATCHES:?amphora-fex.env has no FEX_PATCHES}"
 # shellcheck source=/dev/null
 . "$DXVK_ROOT/amphora-dxvk.env"
 : "${DXVK_VERSION:?amphora-dxvk.env has no DXVK_VERSION}" "${DXVK_COMMIT:?amphora-dxvk.env has no DXVK_COMMIT}"
@@ -320,8 +320,8 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 # A release is named after its archive and recipes pin it by name and hash, so
 # the name must change with anything that changes the content.
 syslibs_hash="$( ( cd "$STAGE/lib" && LC_ALL=C sha256sum "${syslibs[@]}" "${gst_plugins[@]}" ) | sha256sum | cut -c1-8 )"
-graphics="$(printf 'dxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nwrapper=%s\nmesa-wgl=%s+%s\nfossilize=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\npe-strip=all\narchive=tar.xz\n' \
-  "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" "$WRAPPER_COMMIT" "$MESA_WGL_VERSION" "$MESA_WGL_SCRIPT" \
+graphics="$(printf 'fex=%s+%s\ndxvk=%s\nvkd3d-proton=%s\nmesa=%s+%s\nwrapper=%s\nmesa-wgl=%s+%s\nfossilize=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\npe-strip=all\narchive=tar.xz\n' \
+  "$FEX_COMMIT" "$FEX_PATCHES" "$DXVK_COMMIT" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" "$WRAPPER_COMMIT" "$MESA_WGL_VERSION" "$MESA_WGL_SCRIPT" \
   "$FOSSILIZE_COMMIT" "$FOSSILIZE_PATCHES" \
   "$FONTS_VERSION" "$FONTS_HASH" "$CJK_FONTS_VERSION" "$CJK_FONTS_HASH" "$syslibs_hash" |
   sha256sum | cut -c1-8)"

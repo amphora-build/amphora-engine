@@ -52,6 +52,14 @@ sources:
 # exiting threads in ThreadTerm (InSyscallCallback = 1) do not AB-BA deadlock.
 - kind: patch
   path: elements/fex/patches/suspend-all-threads-unlock.patch
+# CPUID(0x01).EBX[23:16] is already 1-based (Cores << 16); FEX commit eb7a9f2
+# added +1 so GetSystemInfo().dwNumberOfProcessors reported N+1 (9 on 8-core
+# Y700), triggering Dyson Sphere Program's CpuTopology.ValidateResults recursion.
+- kind: patch
+  path: elements/fex/patches/maximum-processors-off-by-one.patch
+- kind: local
+  path: elements/fex/patches
+  directory: .bst/patches
 - kind: local
   path: scripts/fex.sh
   directory: .bst/scripts
