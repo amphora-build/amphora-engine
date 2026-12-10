@@ -96,7 +96,7 @@ mkdir -p "$STAGE/share/fex-emu"
 cat > "$STAGE/share/fex-emu/Config.json" <<'JSON'
 {
     "Config": {
-        "ProfileStats": "1",
+        "ProfileStats": "0",
         "X87ReducedPrecision": "1",
         "TSOEnabled": "1",
         "VectorTSOEnabled": "0",
