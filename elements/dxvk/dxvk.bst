@@ -8,6 +8,13 @@ description: |
   The artifact is the install tree under /opt/dxvk, laid out as in Proton:
   lib/wine/dxvk/{aarch64,i386}-windows.
 
+  patches/dxvk-keyed-mutex-kmt-fallback.patch: On KGSL (Android, e.g. Y700
+  Adreno 830), Turnip does not support OPAQUE_FD export/import on Vulkan
+  timeline semaphores (doitsujin/dxvk#5967). Fall back to D3DKMT-only keyed
+  mutex synchronization with explicit flush+wait before release, reject
+  asymmetric/unimportable shared sync handles cleanly, and refuse to publish
+  unsynchronized keyed-mutex or NT-shared handles.
+
 depends:
 - filename: sdk/toolchain.bst
   type: build
@@ -35,6 +42,12 @@ sources:
   url: github:KhronosGroup/SPIRV-Headers.git
   ref: c8ad050fcb29e42a2f57d9f59e97488f465c436d
   directory: subprojects/dxbc-spirv/submodules/spirv_headers
+- kind: patch
+  path: elements/dxvk/patches/dxvk-keyed-mutex-kmt-fallback.patch
+# Again as files: their hash goes into the runtime's name (scripts/runtime.sh).
+- kind: local
+  path: elements/dxvk/patches
+  directory: .bst/patches
 - kind: local
   path: scripts/d3d.sh
   directory: .bst/scripts
