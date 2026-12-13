@@ -366,6 +366,7 @@ jobs:
         retention-days: 14
 
     - name: Publish Release
+      id: publish
       if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
       env:
         GH_TOKEN: ${{ github.token }}
@@ -392,3 +393,24 @@ jobs:
           gh release create "$RUNTIME_NAME" --target "$GITHUB_SHA" --title "$RUNTIME_NAME" \
             --notes "$notes" "${files[@]}"
         fi
+
+    # Optional: open or update a recipe.json bump PR in amphora-build/amphora so
+    # runtime.env values never need manual copy-paste. Skips cleanly when
+    # AMPHORA_PR_TOKEN is not configured and never blocks the Release itself.
+    - name: Open recipe update PR in amphora
+      if: >-
+        github.ref == 'refs/heads/main' &&
+        github.event_name != 'schedule' &&
+        steps.publish.outcome == 'success'
+      continue-on-error: true
+      env:
+        AMPHORA_PR_TOKEN: ${{ secrets.AMPHORA_PR_TOKEN }}
+        GITHUB_SHA: ${{ github.sha }}
+        GITHUB_RUN_ID: ${{ github.run_id }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+      run: |
+        if [ -z "$AMPHORA_PR_TOKEN" ]; then
+          echo "::notice::AMPHORA_PR_TOKEN is not configured; skipping automatic recipe PR to amphora-build/amphora."
+          exit 0
+        fi
+        python3 ci/open-recipe-pr.py --runtime-env out/runtime/artifacts/runtime.env
