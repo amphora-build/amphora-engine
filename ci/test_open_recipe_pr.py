@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import datetime
 import importlib.util
+import json
 import os
 import pathlib
 import subprocess
@@ -87,8 +88,18 @@ class OpenRecipePrTest(unittest.TestCase):
         expected = base64.b64encode(b"x-access-token:secret-token-value").decode("ascii")
         self.assertEqual(out["GIT_CONFIG_VALUE_1"], f"AUTHORIZATION: basic {expected}")
 
-    def test_push_branch_with_lease_creates_and_updates_branch_on_shallow_clone(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="amphora-lease-test-") as tmp:
+    def test_commit_identity_uses_the_accounts_noreply_address(self) -> None:
+        self.assertEqual(
+            MOD.commit_identity({"login": "skywalker512", "id": 12960906, "name": "Skywalker512"}),
+            ("Skywalker512", "12960906+skywalker512@users.noreply.github.com"),
+        )
+        self.assertEqual(
+            MOD.commit_identity({"login": "someone", "id": 7, "name": None}),
+            ("someone", "7+someone@users.noreply.github.com"),
+        )
+
+    def test_push_recipe_bump_commits_to_main_as_the_token_owner_and_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="amphora-push-test-") as tmp:
             root = pathlib.Path(tmp)
             bare = root / "origin.git"
             seed = root / "seed"
@@ -96,47 +107,41 @@ class OpenRecipePrTest(unittest.TestCase):
             subprocess.run(["git", "clone", str(bare), str(seed)], check=True, capture_output=True)
             subprocess.run(["git", "config", "user.name", "test"], cwd=seed, check=True)
             subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=seed, check=True)
-            (seed / "f.txt").write_text("base\n", encoding="utf-8")
-            subprocess.run(["git", "add", "f.txt"], cwd=seed, check=True)
-            subprocess.run(["git", "commit", "-m", "base"], cwd=seed, check=True)
+            recipe = seed / MOD.RECIPE_REL_PATH
+            recipe.parent.mkdir(parents=True)
+            recipe.write_text(json.dumps(self._sample_recipe(), indent=2) + "\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=seed, check=True)
+            subprocess.run(["git", "commit", "-m", "base"], cwd=seed, check=True, capture_output=True)
             subprocess.run(["git", "push", "origin", "HEAD:refs/heads/main"], cwd=seed, check=True, capture_output=True)
 
-            env = os.environ.copy()
-            # 1. Fresh shallow clone pushes brand-new bot branch
-            clone1 = root / "clone1"
-            subprocess.run(
-                ["git", "clone", "--depth", "1", "--branch", "main", f"file://{bare}", str(clone1)],
-                check=True,
-                capture_output=True,
+            identity = ("Skywalker512", "12960906+skywalker512@users.noreply.github.com")
+            kwargs = dict(
+                env_map=self._sample_env(),
+                target_repo="amphora-build/amphora",
+                base_branch="main",
+                engine_repo="amphora-build/amphora-engine",
+                engine_sha="abcdef1234567890",
+                run_id="42",
+                token="secret-token-value",
+                repo_url=f"file://{bare}",
+                identity=identity,
             )
-            subprocess.run(["git", "config", "user.name", "test"], cwd=clone1, check=True)
-            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=clone1, check=True)
-            subprocess.run(["git", "checkout", "-B", "bot/recipe-test"], cwd=clone1, check=True, capture_output=True)
-            (clone1 / "f.txt").write_text("v1\n", encoding="utf-8")
-            subprocess.run(["git", "commit", "-am", "v1"], cwd=clone1, check=True, capture_output=True)
-            MOD.push_branch_with_lease(clone1, "bot/recipe-test", env)
+            self.assertEqual(MOD.push_recipe_bump(**kwargs), 0)
 
-            # 2. Second fresh shallow clone updates existing bot branch without stale-info failure
-            clone2 = root / "clone2"
-            subprocess.run(
-                ["git", "clone", "--depth", "1", "--branch", "main", f"file://{bare}", str(clone2)],
-                check=True,
-                capture_output=True,
-            )
-            subprocess.run(["git", "config", "user.name", "test"], cwd=clone2, check=True)
-            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=clone2, check=True)
-            subprocess.run(["git", "checkout", "-B", "bot/recipe-test"], cwd=clone2, check=True, capture_output=True)
-            (clone2 / "f.txt").write_text("v2\n", encoding="utf-8")
-            subprocess.run(["git", "commit", "-am", "v2"], cwd=clone2, check=True, capture_output=True)
-            MOD.push_branch_with_lease(clone2, "bot/recipe-test", env)
+            def git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "--git-dir", str(bare), *args], check=True, text=True, capture_output=True
+                ).stdout
 
-            tip = subprocess.run(
-                ["git", "--git-dir", str(bare), "show", "refs/heads/bot/recipe-test:f.txt"],
-                check=True,
-                text=True,
-                capture_output=True,
-            ).stdout
-            self.assertEqual(tip, "v2\n")
+            self.assertEqual(git("log", "-1", "--format=%an <%ae>", "main").strip(), f"{identity[0]} <{identity[1]}>")
+            self.assertTrue(git("log", "-1", "--format=%s", "main").startswith("recipe 2026.12-m3.30: bump runtime to "))
+            pushed = json.loads(git("show", f"main:{MOD.RECIPE_REL_PATH}"))
+            self.assertEqual(pushed["runtime"]["name"], self._sample_env()["RUNTIME_NAME"])
+            self.assertEqual(git("for-each-ref", "--format=%(refname)", "refs/heads").split(), ["refs/heads/main"])
+
+            # Already pinned: no second commit.
+            self.assertEqual(MOD.push_recipe_bump(**kwargs), 0)
+            self.assertEqual(git("rev-list", "--count", "main").strip(), "2")
 
 
 if __name__ == "__main__":

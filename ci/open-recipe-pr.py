@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Open or update a recipe.json bump PR in amphora-build/amphora from runtime.env.
+"""Push a recipe.json bump straight to amphora-build/amphora main from runtime.env.
 
-Intended to run at the end of `.github/workflows/build.yml` after a runtime Release
-is published on `main`. Requires `AMPHORA_PR_TOKEN` (PAT or GitHub App token with
-contents:write + pull-requests:write on the target repo) unless `--dry-run` is set.
+Runs at the end of `.github/workflows/build.yml` after a runtime Release is published on
+`main`. Commits as the owner of `AMPHORA_PR_TOKEN` (a PAT with contents:write on the target
+repo), using their GitHub no-reply address so the commit links to that account, and pushes to
+the base branch directly (no PR); a push that loses a race re-clones and retries.
 """
 
 from __future__ import annotations
@@ -95,7 +96,7 @@ def update_recipe_dict(
     return updated, True
 
 
-def format_pr_body(
+def format_commit_body(
     old_id: str,
     new_recipe: dict[str, Any],
     env: dict[str, str],
@@ -105,24 +106,22 @@ def format_pr_body(
 ) -> str:
     rt = new_recipe["runtime"]
     lines = [
-        f"Automated runtime recipe bump from `{engine_repo}` (`{engine_sha[:12] or 'manual'}`).",
+        f"Automated runtime recipe bump from {engine_repo} ({engine_sha[:12] or 'manual'}).",
         "",
-        "| Field | Value |",
-        "| --- | --- |",
-        f"| Recipe ID | `{old_id}` -> `{new_recipe['id']}` |",
+        f"Recipe ID: {old_id} -> {new_recipe['id']}",
     ]
     if "channelSeq" in new_recipe:
-        lines.append(f"| Channel Seq | `{new_recipe['channelSeq']}` |")
+        lines.append(f"Channel Seq: {new_recipe['channelSeq']}")
     lines.extend(
         [
-            f"| Runtime | `{rt['name']}` |",
-            f"| SHA-256 | `{rt['sha256']}` |",
-            f"| Archive Size | `{rt['size']}` B |",
-            f"| Unpacked | `{rt['files']}` files / `{rt['bytes']}` B |",
+            f"Runtime: {rt['name']}",
+            f"SHA-256: {rt['sha256']}",
+            f"Archive Size: {rt['size']} B",
+            f"Unpacked: {rt['files']} files / {rt['bytes']} B",
         ]
     )
     comp_parts = [
-        f"{label} `{env[key]}`"
+        f"{label} {env[key]}"
         for label, key in (
             ("Wine", "WINE_VERSION"),
             ("FEX", "FEX_VERSION"),
@@ -133,16 +132,14 @@ def format_pr_body(
         if env.get(key)
     ]
     if comp_parts:
-        lines.append(f"| Components | {', '.join(comp_parts)} |")
+        lines.append(f"Components: {', '.join(comp_parts)}")
     if run_id:
-        lines.append(f"| Engine CI Run | https://github.com/{engine_repo}/actions/runs/{run_id} |")
+        lines.append(f"Engine CI Run: https://github.com/{engine_repo}/actions/runs/{run_id}")
     lines.extend(
         [
             "",
-            "### Verification before merge",
-            "- [ ] `android.yml` CI green (`RecipeTest` + `sync-fixes.py --check`)",
-            "- [ ] Pure CI runtime verified on device (`RunActivity --es install 1` + `smoke.sh`)",
-            "- [ ] Update `docs/TRACKING.md` and publish `/v1/runtime/p1.json` after merge",
+            "Follow-up: verify the CI runtime on device (RunActivity --es install 1 + smoke.sh),",
+            "update docs/TRACKING.md, and publish /v1/runtime/p1.json.",
         ]
     )
     return "\n".join(lines) + "\n"
@@ -165,22 +162,19 @@ def git_auth_env(base_env: dict[str, str], token: str) -> dict[str, str]:
     return sub_env
 
 
-def push_branch_with_lease(work: Path, branch: str, env: dict[str, str]) -> None:
-    """Fetch remote branch tip (if it already exists) so --force-with-lease works on shallow clones."""
-    fetch = _run(
-        ["git", "fetch", "--depth", "1", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}"],
-        cwd=work,
-        env=env,
-        check=False,
-    )
-    if fetch.returncode == 0:
-        lease_arg = f"--force-with-lease=refs/heads/{branch}:refs/remotes/origin/{branch}"
-    else:
-        lease_arg = f"--force-with-lease=refs/heads/{branch}:"
-    _run(["git", "push", lease_arg, "origin", f"HEAD:refs/heads/{branch}"], cwd=work, env=env)
+def commit_identity(user: dict[str, Any]) -> tuple[str, str]:
+    """Name and no-reply email of a GitHub account (`/user`), which GitHub links back to it."""
+    login = str(user["login"])
+    return str(user.get("name") or login), f"{int(user['id'])}+{login}@users.noreply.github.com"
 
 
-def open_or_update_pr(
+def token_identity(env: dict[str, str]) -> tuple[str, str]:
+    """The commit identity of the account that owns the token in `env` (`GH_TOKEN`)."""
+    out = _run(["gh", "api", "user"], cwd=Path.cwd(), env=env)
+    return commit_identity(json.loads(out.stdout))
+
+
+def push_recipe_bump(
     env_map: dict[str, str],
     target_repo: str,
     base_branch: str,
@@ -188,81 +182,53 @@ def open_or_update_pr(
     engine_sha: str,
     run_id: str,
     token: str,
+    attempts: int = 3,
+    repo_url: str | None = None,
+    identity: tuple[str, str] | None = None,
 ) -> int:
     sub_env = git_auth_env(os.environ, token)
+    name, email = identity or token_identity(sub_env)
+    url = repo_url or f"https://github.com/{target_repo}.git"
 
-    with tempfile.TemporaryDirectory(prefix="amphora-recipe-pr-") as tmp:
-        work = Path(tmp)
-        repo_url = f"https://github.com/{target_repo}.git"
-        _run(["git", "clone", "--depth", "1", "--branch", base_branch, repo_url, str(work)], cwd=work.parent, env=sub_env)
-        _run(["git", "config", "user.name", "amphora-bot"], cwd=work, env=sub_env)
-        _run(["git", "config", "user.email", "amphora-bot@users.noreply.github.com"], cwd=work, env=sub_env)
+    for attempt in range(1, attempts + 1):
+        with tempfile.TemporaryDirectory(prefix="amphora-recipe-") as tmp:
+            work = Path(tmp)
+            _run(["git", "clone", "--depth", "1", "--branch", base_branch, url, str(work)], cwd=work.parent, env=sub_env)
+            _run(["git", "config", "user.name", name], cwd=work, env=sub_env)
+            _run(["git", "config", "user.email", email], cwd=work, env=sub_env)
 
-        recipe_path = work / RECIPE_REL_PATH
-        old_recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
-        new_recipe, changed = update_recipe_dict(old_recipe, env_map, engine_repo=engine_repo)
-        if not changed:
-            print(f"recipe.json in {target_repo} already pins {env_map['RUNTIME_NAME']}; skipping PR.")
-            return 0
+            recipe_path = work / RECIPE_REL_PATH
+            old_recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
+            new_recipe, changed = update_recipe_dict(old_recipe, env_map, engine_repo=engine_repo)
+            if not changed:
+                print(f"recipe.json in {target_repo} already pins {env_map['RUNTIME_NAME']}; nothing to push.")
+                return 0
+            recipe_path.write_text(json.dumps(new_recipe, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-        branch = f"bot/recipe-{new_recipe['runtime']['name']}"
-        _run(["git", "checkout", "-B", branch], cwd=work, env=sub_env)
-        recipe_path.write_text(json.dumps(new_recipe, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            sync_script = work / "tools/sync-fixes.py"
+            if sync_script.is_file():
+                res = _run([sys.executable, str(sync_script), "--check"], cwd=work, env=sub_env, check=False)
+                if res.returncode != 0:
+                    print(res.stdout, file=sys.stderr)
+                    print(res.stderr, file=sys.stderr)
+                    raise RuntimeError("tools/sync-fixes.py --check failed after recipe update")
 
-        sync_script = work / "tools/sync-fixes.py"
-        if sync_script.is_file():
-            res = _run([sys.executable, str(sync_script), "--check"], cwd=work, env=sub_env, check=False)
-            if res.returncode != 0:
-                print(res.stdout, file=sys.stderr)
-                print(res.stderr, file=sys.stderr)
-                raise RuntimeError("tools/sync-fixes.py --check failed after recipe update")
-
-        title = f"recipe {new_recipe['id']}: bump runtime to {new_recipe['runtime']['name']}"
-        body = format_pr_body(str(old_recipe["id"]), new_recipe, env_map, engine_repo, engine_sha, run_id)
-        _run(["git", "add", str(RECIPE_REL_PATH)], cwd=work, env=sub_env)
-        _run(["git", "commit", "-m", title], cwd=work, env=sub_env)
-        push_branch_with_lease(work, branch, sub_env)
-
-        existing = _run(
-            ["gh", "pr", "list", "-R", target_repo, "--head", branch, "--state", "open", "--json", "number,url"],
-            cwd=work,
-            env=sub_env,
-        )
-        prs = json.loads(existing.stdout or "[]")
-        if prs:
-            pr_num = str(prs[0]["number"])
-            _run(
-                ["gh", "pr", "edit", pr_num, "-R", target_repo, "--title", title, "--body", body],
-                cwd=work,
-                env=sub_env,
-            )
-            print(f"Updated existing recipe PR #{pr_num}: {prs[0]['url']}")
-        else:
-            created = _run(
-                [
-                    "gh",
-                    "pr",
-                    "create",
-                    "-R",
-                    target_repo,
-                    "--base",
-                    base_branch,
-                    "--head",
-                    branch,
-                    "--title",
-                    title,
-                    "--body",
-                    body,
-                ],
-                cwd=work,
-                env=sub_env,
-            )
-            print(f"Opened recipe PR: {created.stdout.strip()}")
-    return 0
+            title = f"recipe {new_recipe['id']}: bump runtime to {new_recipe['runtime']['name']}"
+            body = format_commit_body(str(old_recipe["id"]), new_recipe, env_map, engine_repo, engine_sha, run_id)
+            _run(["git", "add", str(RECIPE_REL_PATH)], cwd=work, env=sub_env)
+            _run(["git", "commit", "-m", title, "-m", body], cwd=work, env=sub_env)
+            pushed = _run(["git", "push", "origin", f"HEAD:refs/heads/{base_branch}"], cwd=work, env=sub_env, check=False)
+            if pushed.returncode == 0:
+                print(f"Pushed to {target_repo}@{base_branch} as {name}: {title}")
+                return 0
+            if attempt == attempts:
+                raise RuntimeError(f"git push to {base_branch} failed: {pushed.stderr.strip()}")
+            print(f"Push lost a race on {base_branch} (attempt {attempt}/{attempts}); re-cloning.", file=sys.stderr)
+    return 1
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Open a recipe.json update PR in amphora-build/amphora.")
+    parser = argparse.ArgumentParser(description="Push a recipe.json bump to amphora-build/amphora main.")
     parser.add_argument("--runtime-env", type=Path, required=True, help="Path to runtime.env from runtime.bst")
     parser.add_argument("--target-repo", default="amphora-build/amphora")
     parser.add_argument("--base-branch", default="main")
@@ -278,15 +244,15 @@ def main() -> int:
         new_recipe, changed = update_recipe_dict(old_recipe, env_map, engine_repo=args.engine_repo)
         print(f"changed={changed} id={old_recipe.get('id')} -> {new_recipe.get('id')} seq={new_recipe.get('channelSeq')}")
         if changed:
-            print(format_pr_body(str(old_recipe["id"]), new_recipe, env_map, args.engine_repo, args.engine_sha, args.run_id))
+            print(format_commit_body(str(old_recipe["id"]), new_recipe, env_map, args.engine_repo, args.engine_sha, args.run_id))
         return 0
 
     token = os.environ.get("AMPHORA_PR_TOKEN", "").strip()
     if not token:
-        print("AMPHORA_PR_TOKEN is not set; skipping automatic recipe PR.")
+        print("AMPHORA_PR_TOKEN is not set; skipping automatic recipe push.")
         return 0
 
-    return open_or_update_pr(
+    return push_recipe_bump(
         env_map=env_map,
         target_repo=args.target_repo,
         base_branch=args.base_branch,
