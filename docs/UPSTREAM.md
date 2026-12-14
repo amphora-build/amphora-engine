@@ -11,6 +11,14 @@ still present upstream.**
 Full repro data and device logs are tracked in
 `amphora/docs/TRACKING.md` (search the cited milestones).
 
+## Patch governance & 3-tier lifecycle policy
+
+- **Single fork rule**: only `proton-wine` carries a maintained fork branch (`amphora/exp-11.0-20261123b`). DXVK, vkd3d-proton, Mesa, FEX, and Fossilize carry **zero forks** — every local change lives as an isolated semantic patch file under `elements/<comp>/patches/` and MUST enter `scripts/runtime.sh`'s `gfx-*` fingerprint hash.
+- **3-tier lifecycle ledger**:
+  - **Class A (Upstreamable / temporary)**: real upstream bugs (e.g., `signal_arm64ec.c` SEH guard, `uffd_tmp_defs.h`, `iphlpapi`, `u_gralloc_fallback`, FEX `suspend-all-threads`). Must state **`Drop our patch when`** and be deleted as soon as the pinned upstream tag includes it (e.g., `maximum-processors-off-by-one.patch` on the next FEX bump past `0188aff2b5`).
+  - **Class B (Upstream WONTFIX / Android-permanent)**: e.g., `dxvk-keyed-mutex-kmt-fallback.patch`, `unixlib-android.patch`, `turnip-kgsl-preserve-tp-ubwc-flag-hint.patch`. Must carry (1) a paired minimal regression probe (e.g., `tools/keyedmutex/keyedmutex64.exe`), (2) 1 isolated file per issue avoiding hot shared code, and (3) an explicit long-term exit condition.
+  - **Class C (CI-only)**: `elements/mesa/patches-lvp/*.patch` — never ships in `runtime.bst`.
+
 ## Patch inventory
 
 | Patch / fix | Applies to | Upstream | Status | Drop our patch when | Rebase risk |
