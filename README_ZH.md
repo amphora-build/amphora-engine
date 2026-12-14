@@ -54,9 +54,9 @@ runtime.bst                     strip、16 KB 校验、H6 系统库门禁、mani
 
 ---
 
-## 本地构建与 Wine 增量开发
+## x86_64 Linux 远端构建（`amphora-builder`）
 
-需要 x86_64 Linux（Mac 上用 OrbStack `bst-amd64`）：
+需要 x86_64 Linux（统一在远端 GCP `amphora-builder` 构建，禁止在 Mac 本机编译）：
 
 ```bash
 sudo apt-get install bubblewrap fuse3 git lzip patch python3-venv xz-utils
@@ -66,13 +66,13 @@ bash ci/setup/install-buildstream.sh
 ./bst artifact checkout runtime.bst --directory out/runtime
 ```
 
-日常改 Wine 用 `dev/wine.sh`（复用 CAS 里的 ccache，改一个 `.c` 约 10 秒）：
+在远端 Linux 构建机上做 Wine 增量调试可用 `dev/wine.sh`（复用 CAS 里的 ccache）：
 
 ```bash
 dev/wine.sh mark
 dev/wine.sh build
 dev/wine.sh changed
-dev/push.sh           # Mac 上执行：把改动文件换进设备已装 runtime（含全零与 MZ 头检查）
+dev/push.sh --tree <目录>   # 把远端产物解包目录换进设备已装 runtime（含全零与 MZ 头检查）
 ```
 
 ## 约定与检查

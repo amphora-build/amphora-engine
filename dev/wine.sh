@@ -22,11 +22,6 @@
 # Not a release path: nothing here is cached or reproducible. Anything that
 # leaves this machine is built with `./bst build runtime.bst`.
 #
-# With the checkout on the Mac and this script in the OrbStack VM, an edit
-# saved in the last second or two may not be visible to the VM yet (its file
-# sharing caches attributes of files it has read); such an edit is built by
-# the next run.
-#
 # Environment:
 #   WINE_SRC          Wine checkout to build (default: ../proton-wine, fallback ../wine-arm64ec)
 #   AMPHORA_DEV_DIR   state directory on a local Linux filesystem

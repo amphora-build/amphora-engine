@@ -8,8 +8,7 @@
 #
 # Needs gh (logged in) and zstd; with aria2c and unzip it downloads over 16
 # connections (several times faster than gh's single stream). Safe to repeat;
-# files already present are kept.
-# From the Mac: GH_TOKEN=$(gh auth token) orb -m bst-amd64 bash ci/cache/pull-ci.sh
+# files already present are kept. Run on an x86_64 Linux builder.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="${AMPHORA_ENGINE_REPO:-amphora-build/amphora-engine}"

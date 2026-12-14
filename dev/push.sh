@@ -7,8 +7,9 @@
 #   dev/push.sh --tree <dir>                 the files under <dir>, laid out as in
 #                                            the runtime (another element's build)
 #
-# Runs on the machine that has adb (the Mac); the build stays in the Linux VM,
-# reached through `orb` when this is not Linux. The app must be debuggable
+# Runs on the machine that has adb. Use `--tree <dir>` to push artifacts
+# unpacked from a remote GCP `amphora-builder` / CI build; direct `dev/wine.sh`
+# collection only runs on a Linux host. The app must be debuggable
 # (run-as). The installed runtime is sealed read-only and prefixes link into
 # it, so files are replaced in place and every prefix sees them at once.
 #
@@ -18,7 +19,6 @@
 # Environment:
 #   ANDROID_SERIAL   the device, as for adb
 #   AMPHORA_PACKAGE  default build.amphora
-#   AMPHORA_VM       OrbStack machine with the build, default bst-amd64
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,14 +26,14 @@ PACKAGE="${AMPHORA_PACKAGE:-build.amphora}"
 OUT="$ROOT/out/dev-push"
 REMOTE=/data/local/tmp/amphora-dev-push
 
-in_vm() {
-  if [ "$(uname -s)" = Linux ]; then "$@"; else orb -m "${AMPHORA_VM:-bst-amd64}" "$@"; fi
-}
-
 if [ "${1:-}" = --tree ]; then
   OUT="$(cd "${2:?dev/push.sh --tree <dir>}" && pwd)"
 else
-  in_vm "$ROOT/dev/wine.sh" collect "$OUT" "$@"
+  if [ "$(uname -s)" != Linux ]; then
+    echo "dev/push.sh without --tree requires a Linux build host; pass --tree <dir> with remote-built artifacts" >&2
+    exit 1
+  fi
+  "$ROOT/dev/wine.sh" collect "$OUT" "$@"
 fi
 
 # A local build once produced PE files that were all zeros (scripts/runtime.sh

@@ -1,12 +1,12 @@
 # 缓存
 
-Wine 是这里唯一编译时间长的元素：约 1.4 万次编译调用，冷编时 Wine 元素在 GitHub runner 上约 23 分钟，在 OrbStack amd64 上 30:23。所有缓存都在 BuildStream 自己的本地缓存（`~/.cache/buildstream`）里，没有远程缓存服务器；单次编译的缓存是 ccache，它的目录也存在 BuildStream 的 CAS 里。
+Wine 是这里唯一编译时间长的元素：约 1.4 万次编译调用，冷编时 Wine 元素在 GitHub 4 核 runner 上约 23 分钟（22 核 GCP `amphora-builder` 上全栈冷编约 10 分钟）。所有缓存都在 BuildStream 自己的本地缓存（`~/.cache/buildstream`）里，没有远程缓存服务器；单次编译的缓存是 ccache，它的目录也存在 BuildStream 的 CAS 里。
 
 | 缓存什么 | 什么时候命中 | 代价 |
 |---|---|---|
 | 元素产物 | 元素和它所有依赖的输入都没变 | 秒级；只重做下游，例如只改 `scripts/runtime.sh` 时只重新打包 |
-| `dev/wine.sh` 的构建树（开发机） | 改普通 `.c` 后重编 | 约 10 秒（OrbStack，改一个文件）；大部分是 `bst shell` 准备沙箱和 make 走一遍 Wine 的目录树。`scripts/wine.sh` 只在 configure 的输入变了才重新 configure |
-| 单次编译（ccache） | 换 Wine ref、改 `configure.ac`、换分支：元素 key 变了，但大部分 `.o` 的输入没变 | 全部命中时 Wine 元素 6:27（OrbStack，含 configure） |
+| `dev/wine.sh` 的构建树（Linux 构建机） | 改普通 `.c` 后重编 | 约 10 秒（改一个文件）；大部分是 `bst shell` 准备沙箱和 make 走一遍 Wine 的目录树。`scripts/wine.sh` 只在 configure 的输入变了才重新 configure |
+| 单次编译（ccache） | 换 Wine ref、改 `configure.ac`、换分支：元素 key 变了，但大部分 `.o` 的输入没变 | 全部命中时 CI 4 核约 2:55，22 核 `amphora-builder` 约 49 秒 |
 
 开发机靠本机磁盘就够了。CI 的 runner 每次都是空的，所以要把本地缓存的一部分带到下一次运行，见下面的“CI 快照”。
 
@@ -30,7 +30,7 @@ Action{Command["amphora-ccache", "wine"]}  →  ActionResult{output_files: ccach
 
 `dev/wine.sh` 的 ccache 目录在开发机本地（`~/.cache/amphora-dev/wine/ccache`）。每次构建前把 `bst build` 存下的那份合并进来（同一份只合并一次，已有的文件不覆盖），它自己的结果不回写。所以 `bst build` 之后第一次 `dev/wine.sh build` 即使要重新 configure，编译也全部命中（实测 357 秒，13933 次全中）。
 
-**为什么换掉 recc。** recc 也是在每次编译前查缓存，但每次命中都有固定开销：先跑一遍预处理算依赖，再哈希所有输入、查 casd。同一棵树全部命中时 Wine 元素在 OrbStack 上要 15:16，ccache 是 6:27（九成以上走 direct 模式，只哈希源文件和它记下的头文件，不预处理）；CI 上是 7:06 对 2:55。
+**为什么换掉 recc。** recc 也是在每次编译前查缓存，但每次命中都有固定开销：先跑一遍预处理算依赖，再哈希所有输入、查 casd。同一棵树全部命中时 CI 上 recc 要 7:06，ccache 只要 2:55（九成以上走 direct 模式，只哈希源文件和它记下的头文件，不预处理）。
 
 ## 正确性
 
@@ -64,7 +64,7 @@ main 上没精确命中 → 构建后导出并保存新快照（构建失败也�
 - 只有 main 写快照；PR 和其他分支能读 main 的，不写。
 - 构建失败的产物不进快照：BuildStream 也缓存失败的构建，带过去的话，同一个 key 重跑会直接报失败，不再重试。构建失败时 `scripts/wine.sh` 照样存 ccache 目录，所以失败的那次编好的部分也带得过去。
 - GitHub 每个仓库的 cache 上限 10 GB，7 天没被访问就淘汰。workflow 每周一、四定时跑一次：输入没变时精确命中、什么都不编，只为了让快照保持被访问。
-- 开发机读不到 Actions cache（GitHub 没有下载接口）。要用 CI 的构建，就让 CI 把快照另外传成 workflow artifact（`bst-cache`，保留 7 天），只在要的时候传：手动跑 `gh workflow run build.yml -f upload-cache=true`，或者提交信息里写 `[upload-cache]`。本地用 `bash ci/cache/pull-ci.sh` 下载并导入（Mac 上：`GH_TOKEN=$(gh auth token) orb -m bst-amd64 bash ci/cache/pull-ci.sh`）。装了 `aria2c` 和 `unzip` 时用 16 路并发下载。输入和 CI 那次一样时 `runtime.bst` 直接是已缓存；不一样时，导入的 ccache 目录替换本机存着的那份，没变的编译照样命中。
+- 开发机读不到 Actions cache（GitHub 没有下载接口）。要在远端 x86_64 Linux 构建机上导入 CI 的构建，就让 CI 把快照另外传成 workflow artifact（`bst-cache`，保留 7 天），只在要的时候传：手动跑 `gh workflow run build.yml -f upload-cache=true`，或者提交信息里写 `[upload-cache]`。在 Linux 构建机上用 `bash ci/cache/pull-ci.sh` 下载并导入。装了 `aria2c` 和 `unzip` 时用 16 路并发下载。输入和 CI 那次一样时 `runtime.bst` 直接是已缓存；不一样时，导入的 ccache 目录替换本机存着的那份，没变的编译照样命中。
 
 `ci/cache/snapshot.sh`（用 BuildStream venv 的 python 跑 `snapshot.py`）：
 

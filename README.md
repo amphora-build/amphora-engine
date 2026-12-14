@@ -56,9 +56,9 @@ runtime.bst                     Strip, 16 KB check, H6 sys-lib gate, manifest, .
 
 ---
 
-## Local Build & Wine Inner Loop
+## Build on x86_64 Linux (`amphora-builder`)
 
-Requires x86_64 Linux (on Apple Silicon macOS, use OrbStack `bst-amd64`):
+Requires x86_64 Linux (run on remote GCP `amphora-builder`; do not compile locally on macOS):
 
 ```bash
 sudo apt-get install bubblewrap fuse3 git lzip patch python3-venv xz-utils
@@ -68,13 +68,13 @@ bash ci/setup/install-buildstream.sh
 ./bst artifact checkout runtime.bst --directory out/runtime
 ```
 
-For fast incremental Wine iteration (~10s per `.c` edit) without BuildStream workspaces:
+For fast incremental Wine iteration on `amphora-builder` (Linux host) without BuildStream workspaces:
 
 ```bash
 dev/wine.sh mark      # record timestamp
 dev/wine.sh build     # incremental build reusing CAS ccache (defaults to ../wine-arm64ec)
 dev/wine.sh changed   # list modified outputs
-dev/push.sh           # swap changed files onto connected Android device (checks non-zero & MZ)
+dev/push.sh --tree <dir>   # push remote-built artifacts onto connected Android device (checks non-zero & MZ)
 ```
 
 ## Lint & Conventions
