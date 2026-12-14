@@ -42,11 +42,13 @@ quote() {
   printf '%s' "$out"
 }
 
-# cross_file ARCH TRIPLE CPU_FAMILY CPU FLAGS
+# cross_file ARCH TRIPLE CPU_FAMILY CPU FLAGS LINK_FLAGS
 cross_file() {
-  local arch="$1" triple="$2" family="$3" cpu="$4" flags
+  local arch="$1" triple="$2" family="$3" cpu="$4" flags link
   # shellcheck disable=SC2086
   flags="$(quote $5)"
+  # shellcheck disable=SC2086
+  link="$(quote $6)"
   cat > "$OUT/cross-$arch.txt" <<CROSS
 [binaries]
 c = '$LLVM_MINGW_ROOT/bin/$triple-clang'
@@ -61,8 +63,8 @@ c_args = [$flags]
 cpp_args = [$flags]
 # Zink has C++ files: link libc++/libunwind/winpthread statically so the DLLs
 # import only Windows system DLLs that Wine provides.
-c_link_args = ['-static', '-static-libgcc', '-static-libstdc++', '-Wl,--gc-sections']
-cpp_link_args = ['-static', '-static-libgcc', '-static-libstdc++', '-Wl,--gc-sections']
+c_link_args = [$link]
+cpp_link_args = [$link]
 
 [properties]
 needs_exe_wrapper = true
@@ -122,8 +124,9 @@ ar = '/usr/bin/ar'
 strip = '/usr/bin/strip'
 NATIVE
 
-  cross_file i386 i686-w64-mingw32 x86 i686 "$i386_flags"
-  cross_file arm64ec arm64ec-w64-mingw32 aarch64 aarch64 "$arm64ec_flags"
+  cross_file i386 i686-w64-mingw32 x86 i686 "$i386_flags" "-static -static-libgcc -static-libstdc++ -Wl,--gc-sections"
+  # Omit -Wl,--gc-sections on arm64ec (same LLVM 22.1.8 LLD .pdata COMDAT GC bug as d3d.sh).
+  cross_file arm64ec arm64ec-w64-mingw32 aarch64 aarch64 "$arm64ec_flags" "-static -static-libgcc -static-libstdc++"
 
   local arch
   for arch in "${ARCHS[@]}"; do

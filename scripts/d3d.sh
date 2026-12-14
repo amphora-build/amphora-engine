@@ -109,7 +109,10 @@ build() {
   mkdir -p "$OUT"
   write_versions
   cross_file i386 i686-w64-mingw32 x86 "$i386_flags $cflags" "-Wl,--gc-sections"
-  cross_file arm64ec arm64ec-w64-mingw32 aarch64 "$arm64ec_flags $cflags" "-Wl,--gc-sections"
+  # Omit -Wl,--gc-sections on arm64ec: LLVM 22.1.8 LLD COFF GC drops .pdata
+  # (ExtraRFETable) entries for COMDAT ARM64EC $ientry_thunk/$iexit_thunk
+  # sections while keeping the thunks in .text, breaking SEH unwinding.
+  cross_file arm64ec arm64ec-w64-mingw32 aarch64 "$arm64ec_flags $cflags" ""
   local arch pe
   for arch in i386 arm64ec; do
     pe=i386-windows

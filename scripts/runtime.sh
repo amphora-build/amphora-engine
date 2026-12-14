@@ -189,14 +189,18 @@ for pe_rel in \
   lib/wine/aarch64-windows/libarm64ecfex.dll \
   lib/wine/dxvk/aarch64-windows/d3d11.dll \
   lib/wine/dxvk/aarch64-windows/dxgi.dll \
-  lib/wine/vkd3d-proton/aarch64-windows/d3d12.dll
+  lib/wine/vkd3d-proton/aarch64-windows/d3d12.dll \
+  lib/wine/vkd3d-proton/aarch64-windows/d3d12core.dll \
+  lib/wine/mesa-wgl/aarch64-windows/libgallium_wgl.dll
 do
   pe_path="$STAGE/$pe_rel"
   test -f "$pe_path" || { echo "$pe_rel: missing expected core ARM64EC DLL" >&2; exit 1; }
   cfg_size="$("$LLVM_MINGW_ROOT/bin/llvm-readobj" --file-headers "$pe_path" \
     | awk '$1 == "LoadConfigTableSize:" { print $2; exit }')"
-  if [ -z "$cfg_size" ] || [ "$cfg_size" = "0x0" ]; then
-    echo "$pe_rel: empty LoadConfigTableSize ($cfg_size) after llvm-strip" >&2
+  rfe_size="$("$LLVM_MINGW_ROOT/bin/llvm-readobj" --coff-load-config "$pe_path" \
+    | awk '$1 == "ExtraRFETableSize:" { print $2; exit }')"
+  if [ -z "$cfg_size" ] || [ "$cfg_size" = "0x0" ] || [ -z "$rfe_size" ] || [ "$rfe_size" = "0x0" ]; then
+    echo "$pe_rel: missing CHPE/ExtraRFETable metadata after llvm-strip (cfg=$cfg_size rfe=$rfe_size)" >&2
     exit 1
   fi
 done
@@ -303,6 +307,15 @@ while IFS= read -r -d '' f; do
     fi
   fi
 done < <(find "$STAGE" -type f -print0)
+
+# wineaaudio.so links libaaudio.so (Binder/libaudioclient). It must stay
+# resident (DF_1_NODELETE) so FreeLibrary(mmdevapi.dll) never unloads
+# libaudioclient.so mid-process (crashes Samsung PlayerBase on reload).
+"$NDK_BIN/llvm-readelf" -dW "$STAGE/lib/wine/aarch64-unix/wineaaudio.so" \
+  | grep -q 'NODELETE' || {
+  echo "wineaaudio.so is missing DF_1_NODELETE (-Wl,-z,nodelete)" >&2
+  exit 1
+}
 
 # Wine's configure-detected SONAME_* libraries must be provided by $STAGE/lib or NDK.
 wine_sonames="$WINE_ROOT/amphora-wine-sonames.txt"
