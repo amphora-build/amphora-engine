@@ -34,10 +34,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PARENT_DIR="$(cd "$ROOT/.." && pwd)"
 if [ -z "${WINE_SRC:-}" ]; then
-  if [ -d "$PARENT_DIR/proton-wine" ]; then
-    WINE_SRC="$PARENT_DIR/proton-wine"
-  else
+  if [ -d "$PARENT_DIR/wine-arm64ec" ]; then
     WINE_SRC="$PARENT_DIR/wine-arm64ec"
+  else
+    WINE_SRC="$PARENT_DIR/proton-wine"
   fi
 fi
 STATE="${AMPHORA_DEV_DIR:-$HOME/.cache/amphora-dev/wine}"
