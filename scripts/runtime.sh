@@ -168,6 +168,29 @@ if [ -s "$bad" ]; then
 fi
 rm -f "$bad"
 
+# Post-strip PE unwind table guard: ARM64X/ARM64EC exception dispatch relies on
+# non-empty .pdata (ExceptionTableSize > 0). Catch any llvm-strip regression early.
+for pe_rel in \
+  lib/wine/aarch64-windows/ntdll.dll \
+  lib/wine/aarch64-windows/kernelbase.dll \
+  lib/wine/aarch64-windows/libarm64ecfex.dll \
+  lib/wine/dxvk/aarch64-windows/d3d11.dll \
+  lib/wine/dxvk/aarch64-windows/dxgi.dll \
+  lib/wine/vkd3d-proton/aarch64-windows/d3d12.dll
+do
+  pe_path="$STAGE/$pe_rel"
+  if [ ! -f "$pe_path" ]; then
+    echo "$pe_rel: missing expected core PE DLL" >&2
+    exit 1
+  fi
+  exc_size="$("$LLVM_MINGW_ROOT/bin/llvm-readobj" --file-headers "$pe_path" \
+    | awk '$1 == "ExceptionTableSize:" { print $2; exit }')"
+  if [ -z "$exc_size" ] || [ "$exc_size" = "0x0" ]; then
+    echo "$pe_rel: empty ExceptionTableSize ($exc_size) after llvm-strip" >&2
+    exit 1
+  fi
+done
+
 # 16 KB page devices: every ELF we ship needs 16 KB LOAD alignment (wine.sh
 # checks Wine's own; this covers the libraries next to it).
 find "$STAGE" -type f -print0 | while IFS= read -r -d '' f; do
