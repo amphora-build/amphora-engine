@@ -9,6 +9,7 @@ contents:write + pull-requests:write on the target repo) unless `--dry-run` is s
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime
 import json
 import os
@@ -151,6 +152,34 @@ def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None, check: bo
     return subprocess.run(cmd, cwd=str(cwd), env=env, check=check, text=True, capture_output=True)
 
 
+def git_auth_env(base_env: dict[str, str], token: str) -> dict[str, str]:
+    """Return an env dict that passes GitHub auth via GIT_CONFIG extraheader (never URL argv)."""
+    sub_env = base_env.copy()
+    sub_env["GH_TOKEN"] = token
+    sub_env["GIT_TERMINAL_PROMPT"] = "0"
+    basic = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+    idx = int(sub_env.get("GIT_CONFIG_COUNT", "0") or "0")
+    sub_env[f"GIT_CONFIG_KEY_{idx}"] = "http.https://github.com/.extraheader"
+    sub_env[f"GIT_CONFIG_VALUE_{idx}"] = f"AUTHORIZATION: basic {basic}"
+    sub_env["GIT_CONFIG_COUNT"] = str(idx + 1)
+    return sub_env
+
+
+def push_branch_with_lease(work: Path, branch: str, env: dict[str, str]) -> None:
+    """Fetch remote branch tip (if it already exists) so --force-with-lease works on shallow clones."""
+    fetch = _run(
+        ["git", "fetch", "--depth", "1", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}"],
+        cwd=work,
+        env=env,
+        check=False,
+    )
+    if fetch.returncode == 0:
+        lease_arg = f"--force-with-lease=refs/heads/{branch}:refs/remotes/origin/{branch}"
+    else:
+        lease_arg = f"--force-with-lease=refs/heads/{branch}:"
+    _run(["git", "push", lease_arg, "origin", f"HEAD:refs/heads/{branch}"], cwd=work, env=env)
+
+
 def open_or_update_pr(
     env_map: dict[str, str],
     target_repo: str,
@@ -160,13 +189,11 @@ def open_or_update_pr(
     run_id: str,
     token: str,
 ) -> int:
-    sub_env = os.environ.copy()
-    sub_env["GH_TOKEN"] = token
-    sub_env["GIT_TERMINAL_PROMPT"] = "0"
+    sub_env = git_auth_env(os.environ, token)
 
     with tempfile.TemporaryDirectory(prefix="amphora-recipe-pr-") as tmp:
         work = Path(tmp)
-        repo_url = f"https://x-access-token:{token}@github.com/{target_repo}.git"
+        repo_url = f"https://github.com/{target_repo}.git"
         _run(["git", "clone", "--depth", "1", "--branch", base_branch, repo_url, str(work)], cwd=work.parent, env=sub_env)
         _run(["git", "config", "user.name", "amphora-bot"], cwd=work, env=sub_env)
         _run(["git", "config", "user.email", "amphora-bot@users.noreply.github.com"], cwd=work, env=sub_env)
@@ -194,7 +221,7 @@ def open_or_update_pr(
         body = format_pr_body(str(old_recipe["id"]), new_recipe, env_map, engine_repo, engine_sha, run_id)
         _run(["git", "add", str(RECIPE_REL_PATH)], cwd=work, env=sub_env)
         _run(["git", "commit", "-m", title], cwd=work, env=sub_env)
-        _run(["git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}"], cwd=work, env=sub_env)
+        push_branch_with_lease(work, branch, sub_env)
 
         existing = _run(
             ["gh", "pr", "list", "-R", target_repo, "--head", branch, "--state", "open", "--json", "number,url"],

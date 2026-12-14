@@ -27,6 +27,9 @@ jobs:
       - name: python compiles
         run: find . -name '*.py' -not -path './.git/*' -not -path './.bst/*' -not -path './out/*' -print0 | xargs -0 python3 -m py_compile
 
+      - name: python unit tests
+        run: python3 -m unittest discover -s ci -p 'test_*.py'
+
       - name: executable bit on entrypoints
         run: test -x bst
 
