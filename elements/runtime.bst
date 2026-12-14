@@ -50,6 +50,9 @@ sources:
 - kind: local
   path: scripts/android-system-libs.txt
   directory: .bst/scripts
+- kind: local
+  path: scripts/check-arm64ec-unwind.py
+  directory: .bst/scripts
 
 environment:
   TARGET_TRIPLE: "%{target-triple}"

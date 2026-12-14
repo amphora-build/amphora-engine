@@ -135,14 +135,15 @@ install_tree() {
     DESTDIR="$INSTALL_ROOT" meson install -C "$OUT/$arch" --no-rebuild
   done
 
-  local root="$INSTALL_ROOT$D3D_PREFIX" dir="lib/wine/$project" f format patches
+  local root="$INSTALL_ROOT$D3D_PREFIX" dir="lib/wine/$project" f format patches script_hash
+  script_hash="$(sha256sum "$0" | cut -c1-8)"
   case "$project" in
     dxvk)
-      # The patches the element applied, by content: part of what the runtime is named after.
+      # The patches and build script applied, by content: part of what the runtime is named after.
       patches="$(find "$SRC/.bst/patches" -type f -name '*.patch' | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-8)"
-      printf 'DXVK_VERSION=%s\nDXVK_COMMIT=%s\nDXVK_PATCHES=%s\n' "$DXVK_DESCRIBE" "$DXVK_COMMIT" "$patches"
+      printf 'DXVK_VERSION=%s\nDXVK_COMMIT=%s\nDXVK_PATCHES=%s\nDXVK_SCRIPT=%s\n' "$DXVK_DESCRIBE" "$DXVK_COMMIT" "$patches" "$script_hash"
       ;;
-    vkd3d-proton) printf 'VKD3D_VERSION=%s\nVKD3D_COMMIT=%s\n' "$VKD3D_DESCRIBE" "$VKD3D_COMMIT" ;;
+    vkd3d-proton) printf 'VKD3D_VERSION=%s\nVKD3D_COMMIT=%s\nVKD3D_SCRIPT=%s\n' "$VKD3D_DESCRIBE" "$VKD3D_COMMIT" "$script_hash" ;;
   esac > "$root/amphora-$project.env"
   # Only the DLLs go into the runtime.
   find "$root/$dir" -type f ! -name '*.dll' -delete

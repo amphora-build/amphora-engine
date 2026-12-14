@@ -23,7 +23,7 @@
 # leaves this machine is built with `./bst build runtime.bst`.
 #
 # Environment:
-#   WINE_SRC          Wine checkout to build (default: ../proton-wine, fallback ../wine-arm64ec)
+#   WINE_SRC          Wine checkout to build (default: ../wine-arm64ec, fallback ../proton-wine)
 #   AMPHORA_DEV_DIR   state directory on a local Linux filesystem
 #                     (default: ~/.cache/amphora-dev/wine)
 #   AMPHORA_CCACHE    restore (default): merge in what `bst build` stored;

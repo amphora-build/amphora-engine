@@ -152,7 +152,7 @@ jobs:
                 changed="$(git diff --name-only "$base"..HEAD)"
                 echo "Changed files ($base..HEAD):"
                 echo "$changed"
-                if echo "$changed" | grep -Eq '^(elements/(fex|dxvk|vkd3d-proton|mesa|libs|sdk|tools)/|elements/buildstream-sdk\.bst|scripts/(fex|d3d|turnip|mesa-wgl|wine)\.sh|project\.conf)'; then
+                if echo "$changed" | grep -Eq '^(elements/(wine|fex|dxvk|vkd3d-proton|mesa|libs|sdk|tools)/|elements/buildstream-sdk\.bst|scripts/(fex|d3d|turnip|mesa-wgl|wine)\.sh|project\.conf)'; then
                   echo "Heavy component change detected; routing to amphora-builder."
                   want_gcp=true
                 else

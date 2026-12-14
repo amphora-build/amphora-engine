@@ -187,11 +187,15 @@ do
 done
 for pe_rel in \
   lib/wine/aarch64-windows/libarm64ecfex.dll \
+  lib/wine/dxvk/aarch64-windows/d3d8.dll \
+  lib/wine/dxvk/aarch64-windows/d3d9.dll \
+  lib/wine/dxvk/aarch64-windows/d3d10core.dll \
   lib/wine/dxvk/aarch64-windows/d3d11.dll \
   lib/wine/dxvk/aarch64-windows/dxgi.dll \
   lib/wine/vkd3d-proton/aarch64-windows/d3d12.dll \
   lib/wine/vkd3d-proton/aarch64-windows/d3d12core.dll \
-  lib/wine/mesa-wgl/aarch64-windows/libgallium_wgl.dll
+  lib/wine/mesa-wgl/aarch64-windows/libgallium_wgl.dll \
+  lib/wine/mesa-wgl/aarch64-windows/opengl32.dll
 do
   pe_path="$STAGE/$pe_rel"
   test -f "$pe_path" || { echo "$pe_rel: missing expected core ARM64EC DLL" >&2; exit 1; }
@@ -204,6 +208,18 @@ do
     exit 1
   fi
 done
+# Verify 100% ExtraRFETable coverage of every ARM64EC stp(x29, x30) prologue across
+# all graphics DLLs (catches LLD --gc-sections / strip regressions that drop COMDAT .pdata).
+python3 .bst/scripts/check-arm64ec-unwind.py \
+  "$STAGE/lib/wine/dxvk/aarch64-windows/d3d8.dll" \
+  "$STAGE/lib/wine/dxvk/aarch64-windows/d3d9.dll" \
+  "$STAGE/lib/wine/dxvk/aarch64-windows/d3d10core.dll" \
+  "$STAGE/lib/wine/dxvk/aarch64-windows/d3d11.dll" \
+  "$STAGE/lib/wine/dxvk/aarch64-windows/dxgi.dll" \
+  "$STAGE/lib/wine/vkd3d-proton/aarch64-windows/d3d12.dll" \
+  "$STAGE/lib/wine/vkd3d-proton/aarch64-windows/d3d12core.dll" \
+  "$STAGE/lib/wine/mesa-wgl/aarch64-windows/libgallium_wgl.dll" \
+  "$STAGE/lib/wine/mesa-wgl/aarch64-windows/opengl32.dll"
 
 # 16 KB page devices: every ELF we ship needs 16 KB LOAD alignment (wine.sh
 # checks Wine's own; this covers the libraries next to it).
@@ -366,8 +382,8 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 # A release is named after its archive and recipes pin it by name and hash, so
 # the name must change with anything that changes the content.
 syslibs_hash="$( ( cd "$STAGE/lib" && LC_ALL=C sha256sum "${syslibs[@]}" "${gst_plugins[@]}" ) | sha256sum | cut -c1-8 )"
-graphics="$(printf 'fex=%s+%s\ndxvk=%s+%s\nvkd3d-proton=%s\nmesa=%s+%s\nwrapper=%s\nmesa-wgl=%s+%s\nfossilize=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\npe-strip=all\narchive=tar.xz\n' \
-  "$FEX_COMMIT" "$FEX_PATCHES" "$DXVK_COMMIT" "$DXVK_PATCHES" "$VKD3D_COMMIT" "$MESA_VERSION" "$MESA_PATCHES" "$WRAPPER_COMMIT" "$MESA_WGL_VERSION" "$MESA_WGL_SCRIPT" \
+graphics="$(printf 'fex=%s+%s\ndxvk=%s+%s+%s\nvkd3d-proton=%s+%s\nmesa=%s+%s\nwrapper=%s\nmesa-wgl=%s+%s\nfossilize=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\npe-strip=all\narchive=tar.xz\n' \
+  "$FEX_COMMIT" "$FEX_PATCHES" "$DXVK_COMMIT" "$DXVK_PATCHES" "${DXVK_SCRIPT:-none}" "$VKD3D_COMMIT" "${VKD3D_SCRIPT:-none}" "$MESA_VERSION" "$MESA_PATCHES" "$WRAPPER_COMMIT" "$MESA_WGL_VERSION" "$MESA_WGL_SCRIPT" \
   "$FOSSILIZE_COMMIT" "$FOSSILIZE_PATCHES" \
   "$FONTS_VERSION" "$FONTS_HASH" "$CJK_FONTS_VERSION" "$CJK_FONTS_HASH" "$syslibs_hash" |
   sha256sum | cut -c1-8)"
