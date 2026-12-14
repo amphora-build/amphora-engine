@@ -168,25 +168,35 @@ if [ -s "$bad" ]; then
 fi
 rm -f "$bad"
 
-# Post-strip PE unwind table guard: ARM64X/ARM64EC exception dispatch relies on
-# non-empty .pdata (ExceptionTableSize > 0). Catch any llvm-strip regression early.
+# Post-strip PE metadata guard: ARM64X core DLLs must retain non-empty .pdata
+# (ExceptionTableSize > 0) and LoadConfigTable; pure ARM64EC DLLs carry CHPE
+# metadata via LoadConfigTableSize > 0. Catch any llvm-strip regression early.
 for pe_rel in \
   lib/wine/aarch64-windows/ntdll.dll \
-  lib/wine/aarch64-windows/kernelbase.dll \
+  lib/wine/aarch64-windows/kernelbase.dll
+do
+  pe_path="$STAGE/$pe_rel"
+  test -f "$pe_path" || { echo "$pe_rel: missing expected core ARM64X DLL" >&2; exit 1; }
+  hdrs="$("$LLVM_MINGW_ROOT/bin/llvm-readobj" --file-headers "$pe_path")"
+  exc_size="$(printf '%s\n' "$hdrs" | awk '$1 == "ExceptionTableSize:" { print $2; exit }')"
+  cfg_size="$(printf '%s\n' "$hdrs" | awk '$1 == "LoadConfigTableSize:" { print $2; exit }')"
+  if [ -z "$exc_size" ] || [ "$exc_size" = "0x0" ] || [ -z "$cfg_size" ] || [ "$cfg_size" = "0x0" ]; then
+    echo "$pe_rel: missing unwind/load-config metadata after llvm-strip (exc=$exc_size cfg=$cfg_size)" >&2
+    exit 1
+  fi
+done
+for pe_rel in \
   lib/wine/aarch64-windows/libarm64ecfex.dll \
   lib/wine/dxvk/aarch64-windows/d3d11.dll \
   lib/wine/dxvk/aarch64-windows/dxgi.dll \
   lib/wine/vkd3d-proton/aarch64-windows/d3d12.dll
 do
   pe_path="$STAGE/$pe_rel"
-  if [ ! -f "$pe_path" ]; then
-    echo "$pe_rel: missing expected core PE DLL" >&2
-    exit 1
-  fi
-  exc_size="$("$LLVM_MINGW_ROOT/bin/llvm-readobj" --file-headers "$pe_path" \
-    | awk '$1 == "ExceptionTableSize:" { print $2; exit }')"
-  if [ -z "$exc_size" ] || [ "$exc_size" = "0x0" ]; then
-    echo "$pe_rel: empty ExceptionTableSize ($exc_size) after llvm-strip" >&2
+  test -f "$pe_path" || { echo "$pe_rel: missing expected core ARM64EC DLL" >&2; exit 1; }
+  cfg_size="$("$LLVM_MINGW_ROOT/bin/llvm-readobj" --file-headers "$pe_path" \
+    | awk '$1 == "LoadConfigTableSize:" { print $2; exit }')"
+  if [ -z "$cfg_size" ] || [ "$cfg_size" = "0x0" ]; then
+    echo "$pe_rel: empty LoadConfigTableSize ($cfg_size) after llvm-strip" >&2
     exit 1
   fi
 done
