@@ -12,11 +12,15 @@ BuildStream 与 Wine/DXVK/Mesa 编译**统一在远端 GCP 22 核构建机 `amph
 gh workflow run build.yml -R amphora-build/amphora-engine -f runner=amphora-builder
 ```
 
-- **直接拉起 / 登录远端 `amphora-builder` 调试**：
+- **直接拉起 / SSH 登录远端 `amphora-builder` 编译调试**（注意带 `--account`，避免命中本机默认 FTL 账号）：
 
 ```bash
-gcloud compute instances start amphora-builder --project=project-3571a829-3108-4d00-8c3 --zone=us-central1-a
-gcloud compute ssh amphora-builder --project=project-3571a829-3108-4d00-8c3 --zone=us-central1-a
+gcloud compute instances start amphora-builder \
+  --account=grok-bot@project-3571a829-3108-4d00-8c3.iam.gserviceaccount.com \
+  --project=project-3571a829-3108-4d00-8c3 --zone=us-central1-a
+gcloud compute ssh amphora-builder \
+  --account=grok-bot@project-3571a829-3108-4d00-8c3.iam.gserviceaccount.com \
+  --project=project-3571a829-3108-4d00-8c3 --zone=us-central1-a
 ```
 
 `amphora-builder` 空闲 15 分钟会自动关机省费。
