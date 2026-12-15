@@ -1,0 +1,77 @@
+From 14a01eff70a98b16c1b36be316352ad3d3d99ceb Mon Sep 17 00:00:00 2001
+From: Ryan Houdek <Sonicadvance1@gmail.com>
+Date: Sat, 28 Nov 2026 18:20:59 -0800
+Subject: [PATCH] Fixes allocator bug
+
+These were using the incorrect fmt::format, so it was using glibc
+allocator.
+---
+ Source/Common/Config.cpp               | 4 ++--
+ Source/Tools/LinuxEmulation/Thunks.cpp | 2 +-
+ Source/Windows/Common/ImageTracker.cpp | 6 +++---
+ 3 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/Source/Common/Config.cpp b/Source/Common/Config.cpp
+index d6ea1e7888..48dfef6250 100644
+--- a/Source/Common/Config.cpp
++++ b/Source/Common/Config.cpp
+@@ -662,7 +662,7 @@ fextl::string GetDataDirectory(bool Global, const PortableInformation& PortableI
+     DataDir = DataOverride;
+   } else {
+     // use ~/.local/share if XDG_DATA_HOME is unset
+-    DataDir = DataXDG ? DataXDG : fmt::format("{}/.local/share", HomeDir);
++    DataDir = DataXDG ? DataXDG : fextl::fmt::format("{}/.local/share", HomeDir);
+     DataDir += "/fex-emu/";
+   }
+ 
+@@ -709,7 +709,7 @@ fextl::string GetConfigDirectory(bool Global, const PortableInformation& Portabl
+     ConfigDir = ConfigOverride;
+   } else {
+     // use ~/.config if XDG_CONFIG_HOME is unset
+-    ConfigDir = ConfigXDG ? ConfigXDG : fmt::format("{}/.config", HomeDir);
++    ConfigDir = ConfigXDG ? ConfigXDG : fextl::fmt::format("{}/.config", HomeDir);
+     ConfigDir += "/fex-emu/";
+   }
+ 
+diff --git a/Source/Tools/LinuxEmulation/Thunks.cpp b/Source/Tools/LinuxEmulation/Thunks.cpp
+index 9c018bc461..ae14c25ca8 100644
+--- a/Source/Tools/LinuxEmulation/Thunks.cpp
++++ b/Source/Tools/LinuxEmulation/Thunks.cpp
+@@ -214,7 +214,7 @@ void ThunkHandler_impl::LoadLib(std::string_view Name) {
+   while (SOName.ends_with('/')) {
+     SOName.pop_back();
+   }
+-  SOName = fmt::format("{}{}/{}-host.so", SOName, (Is64BitMode() ? "" : "_32"), Name);
++  SOName = fextl::fmt::format("{}{}/{}-host.so", SOName, (Is64BitMode() ? "" : "_32"), Name);
+ 
+   LogMan::Msg::DFmt("LoadLib: {} -> {}", Name, SOName);
+ 
+diff --git a/Source/Windows/Common/ImageTracker.cpp b/Source/Windows/Common/ImageTracker.cpp
+index dd22fe3ab4..0ffc930795 100644
+--- a/Source/Windows/Common/ImageTracker.cpp
++++ b/Source/Windows/Common/ImageTracker.cpp
+@@ -155,13 +155,13 @@ FEXCore::ExecutableFileSectionInfo ImageTracker::HandleImageMap(std::string_view
+     if (MainImage) {
+       LARGE_INTEGER Time;
+       NtQuerySystemTime(&Time);
+-      const auto CodeMapDir = fmt::format("{}codemap\\new\\", FEX::Config::GetCacheDirectory());
++      const auto CodeMapDir = fextl::fmt::format("{}codemap\\new\\", FEX::Config::GetCacheDirectory());
+       std::error_code ec;
+       if (!std::filesystem::exists(CodeMapDir, ec)) {
+         std::filesystem::create_directories(CodeMapDir, ec);
+       }
+       if (!ec) {
+-        ActiveCodeMapPath = fmt::format("{}{}.{}.bin", CodeMapDir, ID, Time.QuadPart);
++        ActiveCodeMapPath = fextl::fmt::format("{}{}.{}.bin", CodeMapDir, ID, Time.QuadPart);
+ 
+         auto Writer = fextl::make_unique<FEXCore::CodeMapWriter>(*this, false);
+ #ifdef _M_ARM64EC
+@@ -238,7 +238,7 @@ void ImageTracker::LoadAOTImages(MappedImageInfo& ImageInfo) {
+ 
+   auto ID = FEXCore::CodeMap::GetBaseFilename(ImageInfo.Info, false);
+   const uint64_t CodeCacheConfigId = 0; // TODO
+-  const auto AnsiPath = fmt::format("\\??\\{}cache\\{}-{:016x}", FEX::Config::GetCacheDirectory(), ID, CodeCacheConfigId);
++  const auto AnsiPath = fextl::fmt::format("\\??\\{}cache\\{}-{:016x}", FEX::Config::GetCacheDirectory(), ID, CodeCacheConfigId);
+ 
+   IO_STATUS_BLOCK IOSB;
+   ScopedUnicodeString CurrentFileName(AnsiPath.c_str());

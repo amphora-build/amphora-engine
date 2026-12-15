@@ -1,0 +1,21 @@
+From: Droid-Deck/Drivers <noreply@github.com>
+Subject: [PATCH] tu/a8xx: reset LRZ controls after end-of-pass LRZ flush
+
+Reset the LRZ controls after the end-of-pass LRZ flush on A8XX, as
+freedreno does, so a large fast-cleared LRZ buffer no longer hangs the
+GPU.
+
+Source: Droid-Deck/Drivers patches/lrz/0001-tu-a8xx-lrz-reset-cntl-after-flush.patch
+---
+--- a/src/freedreno/vulkan/tu_lrz.cc
++++ b/src/freedreno/vulkan/tu_lrz.cc
+@@ -929,6 +929,9 @@ tu_lrz_tiling_end(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+    } else {
+       tu_emit_event_write<CHIP>(cmd, cs, FD_LRZ_FLUSH);
+    }
++
++   if (CHIP >= A8XX)
++      tu6_write_lrz_cntl<CHIP>(cmd, cs, {});
+ }
+ TU_GENX(tu_lrz_tiling_end);
+ 

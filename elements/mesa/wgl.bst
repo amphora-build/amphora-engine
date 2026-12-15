@@ -9,6 +9,11 @@ description: |
   WineD3D through winevulkan and wineandroid.drv's AHB swapchain directly to
   Turnip without Android system EGL/GLES.
 
+  patches-wgl/zink-mali-packed-vertex-and-dual-src-blend.patch: Rebased from
+  GameNative/mesa#67 onto Mesa 26.3.1 so Zink exposes GL 3.3 on Mali drivers
+  lacking native 10/10/10/2 vertex formats (unpacked from R32_UINT in VS) or
+  dualSrcBlend (emulated via coherent fbfetch + nir_lower_blend).
+
   The artifact is /opt/mesa-wgl/lib/wine/mesa-wgl/{aarch64,i386}-windows.
 
 depends:
@@ -23,6 +28,8 @@ sources:
   path: elements/mesa/patches-wgl/detect-arch-mingw-arm64ec.patch
 - kind: patch
   path: elements/mesa/patches-wgl/wgl-prefer-rgba8-for-android-swapchain.patch
+- kind: patch
+  path: elements/mesa/patches-wgl/zink-mali-packed-vertex-and-dual-src-blend.patch
 # Again as files: their hash goes into the runtime's name (scripts/runtime.sh).
 - kind: local
   path: elements/mesa/patches-wgl

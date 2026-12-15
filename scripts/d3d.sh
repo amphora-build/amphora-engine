@@ -143,7 +143,10 @@ install_tree() {
       patches="$(find "$SRC/.bst/patches" -type f -name '*.patch' | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-8)"
       printf 'DXVK_VERSION=%s\nDXVK_COMMIT=%s\nDXVK_PATCHES=%s\nDXVK_SCRIPT=%s\n' "$DXVK_DESCRIBE" "$DXVK_COMMIT" "$patches" "$script_hash"
       ;;
-    vkd3d-proton) printf 'VKD3D_VERSION=%s\nVKD3D_COMMIT=%s\nVKD3D_SCRIPT=%s\n' "$VKD3D_DESCRIBE" "$VKD3D_COMMIT" "$script_hash" ;;
+    vkd3d-proton)
+      patches="$(find "$SRC/.bst/patches" -type f -name '*.patch' | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-8)"
+      printf 'VKD3D_VERSION=%s\nVKD3D_COMMIT=%s\nVKD3D_PATCHES=%s\nVKD3D_SCRIPT=%s\n' "$VKD3D_DESCRIBE" "$VKD3D_COMMIT" "$patches" "$script_hash"
+      ;;
   esac > "$root/amphora-$project.env"
   # Only the DLLs go into the runtime.
   find "$root/$dir" -type f ! -name '*.dll' -delete

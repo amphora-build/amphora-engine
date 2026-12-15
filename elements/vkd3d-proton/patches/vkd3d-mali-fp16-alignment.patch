@@ -1,0 +1,48 @@
+From: ASEbrahim/MaliBridge <noreply@github.com>
+Subject: [PATCH] vkd3d: allow 16-bit shader ops when only minStorageBufferOffsetAlignment > 16 fails
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+The minStorageBufferOffsetAlignment <= 16 check exists only because raw
+(ByteAddress/Structured) 16-bit load-store requires the RAW_SSBO path.
+Arm Mali drivers report minStorageBufferOffsetAlignment = 64 while
+supporting shaderFloat16, shaderInt16, and storageBuffer16BitAccess,
+causing Unreal Engine / FSR 16-bit compute shaders (which only use
+16-bit ALU, textures, and CBVs) to be rejected.
+
+When only the alignment check fails, allow the shader through;
+dxil-spirv still rejects raw 16-bit load-store on non-SSBO/UBO/BDA
+descriptors cleanly.
+
+Extracted from ASEbrahim/MaliBridge v0.5.7
+vkd3d-proton-malibridge-30b0eb9-fp16-61d92bd8-src.tar.zst.
+---
+diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
+--- a/libs/vkd3d/device.c
++++ b/libs/vkd3d/device.c
+@@ -10799,8 +10799,23 @@ bool d3d12_device_validate_shader_meta(struct d3d12_device *device, const struct
+     if ((meta->flags & VKD3D_SHADER_META_FLAG_USES_NATIVE_16BIT_OPERATIONS) &&
+         !d3d12_device_supports_16bit_shader_ops(device, true))
+     {
+-        WARN("Attempting to use 16-bit operations in shader %016"PRIx64", but this is not supported.\n", meta->hash);
+-        return false;
++        /* MaliBridge: the minStorageBufferOffsetAlignment <= 16 rule exists only because raw (ByteAddress/Structured)
++         * 16-bit load-store needs the RAW_SSBO path. Arm Mali reports 64 with full FP16/Int16/16-bit storage, so UE's
++         * FSR compute shaders (16-bit ALU, textures, CBVs) were refused. When only the alignment rule fails, let the
++         * shader through: dxil-spirv itself refuses a 16-bit raw access on a non-SSBO/UBO/BDA descriptor
++         * ("Raw 16-bit load-store was used ..."), so such a shader still fails cleanly, as before. */
++        if (d3d12_device_supports_relaxed_precision_shader_ops(device) &&
++                device->device_info.vulkan_1_1_features.storageBuffer16BitAccess &&
++                device->device_info.properties2.properties.limits.minStorageBufferOffsetAlignment > 16)
++        {
++            INFO("16-bit operations in shader %016"PRIx64": allowed although minStorageBufferOffsetAlignment is %"PRIu64" (> 16).\n",
++                    meta->hash, (uint64_t)device->device_info.properties2.properties.limits.minStorageBufferOffsetAlignment);
++        }
++        else
++        {
++            WARN("Attempting to use 16-bit operations in shader %016"PRIx64", but this is not supported.\n", meta->hash);
++            return false;
++        }
+     }
+ 
+     if ((meta->flags & VKD3D_SHADER_META_FLAG_USES_FP64) && !device->d3d12_caps.options.DoublePrecisionFloatShaderOps)

@@ -24,6 +24,30 @@ description: |
   running newer Android 15 firmware (e.g. One UI 7) without breaking older
   v6xx firmware or Adreno 730.
 
+  patches/tu-a8xx-lrz-reset-cntl-after-flush.patch: Reset LRZ controls after
+  end-of-pass LRZ flush on A8XX to avoid GPU hangs on large fast-cleared LRZ
+  buffers.
+
+  patches/nir-lower-explicit-io-keep-32bit-offset-wrap.patch: Preserve 32-bit
+  SSBO byte-offset wrap when NIR pre-shifts array strides (vkd3d-proton UE5
+  Nanite hardware-raster cluster stores).
+
+  patches/tu-flush-before-suspended-render-pass-chain.patch: Emit pending
+  cache flushes before a suspended dynamic render pass chain starts so
+  indirect draws across split command buffers see compute writes on A8XX.
+
+  patches/tu-keep-retained-lto-nir-serialized.patch: Keep retained LTO NIR
+  serialized in pipeline libraries so massive pipeline cache pre-warms (CS2)
+  do not exhaust Android scudo memory mappings.
+
+  patches/tu-release-oversized-cs-bos-on-reset.patch: Release kept CS BOs on
+  reset when >4x larger than recorded dwords so recycled command buffers do
+  not grow unboundedly.
+
+  patches/tu-a830-indexed-draw-split.patch: Split safe long indexed
+  triangle-list draws (>6144 indices) on Adreno 830/831 to work around the
+  Cyberpunk 2077 RBBM GPC hang (Mesa #17166).
+
   The artifact is /opt/turnip/lib/libvulkan_freedreno.so, unstripped.
 
 depends:
@@ -40,6 +64,18 @@ sources:
   path: elements/mesa/patches/gralloc-fallback-qcom-ubwc-without-gmsm.patch
 - kind: patch
   path: elements/mesa/patches/turnip-kgsl-preserve-tp-ubwc-flag-hint.patch
+- kind: patch
+  path: elements/mesa/patches/tu-a8xx-lrz-reset-cntl-after-flush.patch
+- kind: patch
+  path: elements/mesa/patches/nir-lower-explicit-io-keep-32bit-offset-wrap.patch
+- kind: patch
+  path: elements/mesa/patches/tu-flush-before-suspended-render-pass-chain.patch
+- kind: patch
+  path: elements/mesa/patches/tu-keep-retained-lto-nir-serialized.patch
+- kind: patch
+  path: elements/mesa/patches/tu-release-oversized-cs-bos-on-reset.patch
+- kind: patch
+  path: elements/mesa/patches/tu-a830-indexed-draw-split.patch
 # Again as files: their hash goes into the runtime's name (scripts/runtime.sh).
 - kind: local
   path: elements/mesa/patches

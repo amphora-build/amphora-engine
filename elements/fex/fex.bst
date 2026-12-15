@@ -57,6 +57,10 @@ sources:
 # Y700), triggering Dyson Sphere Program's CpuTopology.ValidateResults recursion.
 - kind: patch
   path: elements/fex/patches/maximum-processors-off-by-one.patch
+# Upstream FEX 14a01eff: use fextl::fmt::format instead of fmt::format in
+# Config.cpp / Thunks.cpp / ImageTracker.cpp to avoid allocator mismatch.
+- kind: patch
+  path: elements/fex/patches/fextl-fmt-allocator-mismatch.patch
 - kind: local
   path: elements/fex/patches
   directory: .bst/patches

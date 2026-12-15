@@ -9,6 +9,11 @@ description: |
   The artifact is the install tree under /opt/vkd3d-proton, laid out as in
   Proton: lib/wine/vkd3d-proton/{aarch64,i386}-windows.
 
+  patches/vkd3d-mali-fp16-alignment.patch: Allow 16-bit shader ops when only
+  minStorageBufferOffsetAlignment > 16 fails (Arm Mali reports 64 with full
+  FP16/Int16/storageBuffer16BitAccess), unblocking UE/FSR 16-bit compute
+  shaders while dxil-spirv still rejects raw 16-bit load-store cleanly.
+
 depends:
 - filename: sdk/toolchain.bst
   type: build
@@ -38,6 +43,12 @@ sources:
   ref: d82d9eaa6cab5c7277a6839f328e1b4d2f146894
   checkout-submodules: false
   directory: subprojects/dxil-spirv/subprojects/dxbc-spirv
+- kind: patch
+  path: elements/vkd3d-proton/patches/vkd3d-mali-fp16-alignment.patch
+# Again as files: their hash goes into the runtime's name (scripts/runtime.sh).
+- kind: local
+  path: elements/vkd3d-proton/patches
+  directory: .bst/patches
 - kind: local
   path: scripts/d3d.sh
   directory: .bst/scripts
