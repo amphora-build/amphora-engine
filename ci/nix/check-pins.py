@@ -54,6 +54,8 @@ def main() -> int:
         "patches/android/mesa-wgl",
         "patches/android/mesa-lavapipe",
         "patches/android/fossilize",
+        "patches/macos/fex",
+        "patches/macos/fossilize",
         "patches/macos/mesa-kosmickrisp",
         "patches/macos/wine",
     ]

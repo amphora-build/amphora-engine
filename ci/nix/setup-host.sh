@@ -51,4 +51,8 @@ else
   sudo systemctl restart nix-daemon 2>/dev/null || true
 fi
 
+if [ -n "${GITHUB_PATH:-}" ] && [ -d /nix/var/nix/profiles/default/bin ]; then
+  echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+fi
+
 echo "==> Done. Nix $(nix --version 2>/dev/null || /nix/var/nix/profiles/default/bin/nix --version)"

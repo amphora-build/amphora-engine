@@ -221,7 +221,7 @@ let
           -DCMAKE_STRIP="${ndkBin}/llvm-strip" \
           -DCMAKE_C_FLAGS="-fPIC -O2 -I${sysroot}/usr/include" \
           -DCMAKE_CXX_FLAGS="-fPIC -O2 -I${sysroot}/usr/include" \
-          -DCMAKE_SHARED_LINKER_FLAGS="-L${sysroot}/usr/lib -Wl,-rpath,/usr/lib -Wl,-z,max-page-size=16384 -Wl,--allow-shlib-undefined" \
+          -DCMAKE_SHARED_LINKER_FLAGS="-L${sysroot}/usr/lib -Wl,-z,max-page-size=16384 -Wl,--allow-shlib-undefined" \
           -DCMAKE_PREFIX_PATH="${sysroot}/usr" \
           -DCMAKE_FIND_ROOT_PATH="${sysroot}" \
           -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \

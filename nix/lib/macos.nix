@@ -20,10 +20,12 @@ in
   xcodeSdkPrelude = ''
     export DEVELOPER_DIR="''${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
     export SDKROOT="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
+    export XCODE_SDK_BUILD="$(/usr/bin/xcrun --sdk macosx --show-sdk-build-version 2>/dev/null || echo unknown)"
     export MACOSX_DEPLOYMENT_TARGET="${deploymentTarget}"
-    export XCODE_CC="/usr/bin/clang"
-    export XCODE_CXX="/usr/bin/clang++"
+    export XCODE_CC="$(/usr/bin/xcrun --sdk macosx --find clang)"
+    export XCODE_CXX="$(/usr/bin/xcrun --sdk macosx --find clang++)"
     test -d "$SDKROOT" || { echo "error: Xcode macOS SDK not found at $SDKROOT" >&2; exit 1; }
+    test -x "$XCODE_CC" || { echo "error: Xcode clang not found at $XCODE_CC" >&2; exit 1; }
   '';
 
   # Standard Mach-O flags for relocatable arm64 binaries/dylibs.

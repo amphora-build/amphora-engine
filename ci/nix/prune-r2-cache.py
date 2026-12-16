@@ -46,8 +46,25 @@ def aws_json(endpoint: str, *args: str) -> Any:
     return json.loads(r.stdout) if r.stdout.strip() else {}
 
 
-def list_all_keys(bucket: str, endpoint: str, prefix: str = "") -> list[str]:
-    keys: list[str] = []
+def parse_s3_timestamp(raw: str | None) -> datetime.datetime | None:
+    if not raw:
+        return None
+    s = raw.strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def list_all_objects(
+    bucket: str, endpoint: str, prefix: str = ""
+) -> list[tuple[str, datetime.datetime | None]]:
+    items: list[tuple[str, datetime.datetime | None]] = []
     token: str | None = None
     while True:
         args = ["list-objects-v2", "--bucket", bucket]
@@ -57,11 +74,20 @@ def list_all_keys(bucket: str, endpoint: str, prefix: str = "") -> list[str]:
             args += ["--continuation-token", token]
         resp = aws_json(endpoint, *args)
         for obj in resp.get("Contents", []):
-            keys.append(obj["Key"])
+            items.append((obj["Key"], parse_s3_timestamp(obj.get("LastModified"))))
         if not resp.get("IsTruncated"):
             break
         token = resp.get("NextContinuationToken")
-    return keys
+    return items
+
+
+def list_all_keys(bucket: str, endpoint: str, prefix: str = "") -> list[str]:
+    return [k for k, _ in list_all_objects(bucket, endpoint, prefix=prefix)]
+
+
+def is_not_found_stderr(stderr: str) -> bool:
+    low = stderr.lower()
+    return "nosuchkey" in low or "(404)" in low or "not found" in low
 
 
 def get_object_text(bucket: str, endpoint: str, key: str) -> str | None:
@@ -74,7 +100,9 @@ def get_object_text(bucket: str, endpoint: str, key: str) -> str | None:
             text=True,
         )
         if r.returncode != 0:
-            return None
+            if is_not_found_stderr(r.stderr):
+                return None
+            raise RuntimeError(f"get-object {key} failed ({r.returncode}): {r.stderr.strip()}")
         with open(tmp, encoding="utf-8", errors="replace") as f:
             return f.read()
     finally:
@@ -161,6 +189,43 @@ def resolve_closure_hashes(store_paths: list[str]) -> list[str]:
     return sorted(hashes)
 
 
+def plan_stale_deletions(
+    all_objects: list[tuple[str, datetime.datetime | None]],
+    live_narinfo_keys: set[str],
+    live_nar_keys: set[str],
+    now: datetime.datetime,
+    min_age_seconds: int,
+) -> tuple[list[str], list[str], int]:
+    """Return (stale_narinfos, stale_nars, skipped_recent_count).
+
+    Always returns stale `.narinfo` keys separately from `nar/*` keys so callers
+    can delete `.narinfo` before `nar/*` and never expose dangling pointers.
+    Objects newer than `min_age_seconds` are skipped to prevent racing against
+    concurrent pushes whose `roots/<target>.json` has not been committed yet.
+    """
+    cutoff = now - datetime.timedelta(seconds=max(0, min_age_seconds))
+    stale_narinfos: list[str] = []
+    stale_nars: list[str] = []
+    skipped_recent = 0
+    for k, mtime in all_objects:
+        if k == "nix-cache-info" or k.startswith("roots/"):
+            continue
+        is_narinfo = k.endswith(".narinfo")
+        is_nar = k.startswith("nar/")
+        if not is_narinfo and not is_nar:
+            continue
+        if (is_narinfo and k in live_narinfo_keys) or (is_nar and k in live_nar_keys):
+            continue
+        if min_age_seconds > 0 and mtime is not None and mtime > cutoff:
+            skipped_recent += 1
+            continue
+        if is_narinfo:
+            stale_narinfos.append(k)
+        else:
+            stale_nars.append(k)
+    return stale_narinfos, stale_nars, skipped_recent
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Keep only the latest Nix closures per target in R2.")
     ap.add_argument("--bucket", default=os.environ.get("R2_BUCKET", "amphora-nix-cache"))
@@ -168,6 +233,12 @@ def main() -> int:
     ap.add_argument("--keep-target", required=True, help="Logical target name, e.g. macos-arm64 or android-arm64")
     ap.add_argument("--keep-paths", nargs="*", default=[], help="Top-level /nix/store/... paths whose closure to keep")
     ap.add_argument("--keep-hashes-file", help="Optional newline-separated list of 32-char store hashes")
+    ap.add_argument(
+        "--min-age-seconds",
+        type=int,
+        default=3600,
+        help="Grace window (seconds) before deleting unreferenced objects to avoid racing concurrent pushes (default: 3600)",
+    )
     ap.add_argument("--dry-run", action="store_true", help="Print what would be deleted without modifying R2")
     args = ap.parse_args()
 
@@ -237,20 +308,22 @@ def main() -> int:
     if missing_narinfo:
         print(f"note: {missing_narinfo} live hashes had no .narinfo in R2 (expected if provided by cache.nixos.org).")
 
-    all_keys = list_all_keys(args.bucket, args.endpoint)
-    stale: list[str] = []
-    for k in all_keys:
-        if k == "nix-cache-info" or k.startswith("roots/"):
-            continue
-        if k.endswith(".narinfo"):
-            if k not in live_narinfo_keys:
-                stale.append(k)
-        elif k.startswith("nar/"):
-            if k not in live_nar_keys:
-                stale.append(k)
+    all_objects = list_all_objects(args.bucket, args.endpoint)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    stale_narinfos, stale_nars, skipped_recent = plan_stale_deletions(
+        all_objects=all_objects,
+        live_narinfo_keys=live_narinfo_keys,
+        live_nar_keys=live_nar_keys,
+        now=now,
+        min_age_seconds=args.min_age_seconds,
+    )
+    stale = stale_narinfos + stale_nars
 
-    print(f"Bucket objects: {len(all_keys)} total, {len(live_narinfo_keys)} live narinfos, "
-          f"{len(live_nar_keys)} live nars, {len(stale)} stale to delete.")
+    print(
+        f"Bucket objects: {len(all_objects)} total, {len(live_narinfo_keys)} live narinfos, "
+        f"{len(live_nar_keys)} live nars, {len(stale)} stale to delete "
+        f"({len(stale_narinfos)} narinfo, {len(stale_nars)} nar; {skipped_recent} recent skipped)."
+    )
     if args.dry_run:
         for k in stale[:30]:
             print(f"  [dry-run delete] {k}")
@@ -259,8 +332,13 @@ def main() -> int:
         return 0
 
     if stale:
-        n = delete_keys(args.bucket, args.endpoint, stale)
-        print(f"Deleted {n} stale objects from s3://{args.bucket}.")
+        deleted = 0
+        # Always remove .narinfo metadata before underlying nar/* blobs.
+        if stale_narinfos:
+            deleted += delete_keys(args.bucket, args.endpoint, stale_narinfos)
+        if stale_nars:
+            deleted += delete_keys(args.bucket, args.endpoint, stale_nars)
+        print(f"Deleted {deleted} stale objects from s3://{args.bucket}.")
     else:
         print("Nothing stale to delete.")
     return 0

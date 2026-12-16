@@ -202,7 +202,10 @@ target_env() {
 }
 
 host_env() {
-  export PATH="$HOST_PATH" CC="$(command -v gcc)" CXX="$(command -v g++)"
+  export PATH="$HOST_PATH"
+  CC="$(command -v gcc)"
+  CXX="$(command -v g++)"
+  export CC CXX
   if [ "$CCACHE_MODE" != off ]; then
     export CC="$CCACHE_WRAP/gcc" CXX="$CCACHE_WRAP/g++"
   fi

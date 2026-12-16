@@ -57,11 +57,17 @@
       mkdir -p "$wrap_dir"
       local hash_tool="sha256sum"
       command -v sha256sum >/dev/null 2>&1 || hash_tool="shasum -a 256"
+      local real_compiler
+      real_compiler="$(readlink -f "$compiler" 2>/dev/null || realpath "$compiler" 2>/dev/null || printf '%s' "$compiler")"
       local id
-      id="$($hash_tool "$compiler" "$@" | $hash_tool | cut -c1-32)"
+      id="$({
+        $hash_tool "$real_compiler" "$@"
+        "$real_compiler" --version 2>/dev/null | head -n 2 || true
+        printf 'sdk=%s target=%s\n' "''${XCODE_SDK_BUILD:-}" "''${MACOSX_DEPLOYMENT_TARGET:-}"
+      } | $hash_tool | cut -c1-32)"
       cat > "$wrap_dir/$name" <<EOF
 #!/bin/sh
-CCACHE_COMPILERCHECK=string:$id exec ${pkgs.ccache}/bin/ccache "$compiler" "\$@"
+CCACHE_COMPILERCHECK=string:$id exec ${pkgs.ccache}/bin/ccache "$real_compiler" "\$@"
 EOF
       chmod +x "$wrap_dir/$name"
     }

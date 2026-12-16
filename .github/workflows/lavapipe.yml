@@ -1,0 +1,152 @@
+# Build Mesa Lavapipe (software Vulkan Android HAL: libvulkan_lvp.so +
+# vulkan.lvp.so) with static Android aarch64 LLVM 20.1.8 and static libdrm,
+# for Amphora's cloud device-smoke CI (ReDroid 15). Never included in
+# android-runtime or device Releases (release runtimes use Turnip/Wrapper, D4).
+name: lavapipe
+
+on:
+  push:
+    branches: [main, feat/nix-multiplatform]
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "pins.json"
+      - "nix/android/components.nix"
+      - "nix/android/libs.nix"
+      - "nix/lib/android.nix"
+      - "patches/android/mesa-lavapipe/**"
+      - "scripts/lavapipe.sh"
+      - "scripts/llvm.sh"
+      - ".github/workflows/lavapipe.yml"
+  pull_request:
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "pins.json"
+      - "nix/android/components.nix"
+      - "nix/android/libs.nix"
+      - "nix/lib/android.nix"
+      - "patches/android/mesa-lavapipe/**"
+      - "scripts/lavapipe.sh"
+      - "scripts/llvm.sh"
+      - ".github/workflows/lavapipe.yml"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional immutable GitHub Release tag to publish Lavapipe HAL assets (e.g. lavapipe-mesa-26.3.1-v2)
+        type: string
+        default: ""
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: lavapipe-nix-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  R2_BUCKET: amphora-nix-cache
+
+jobs:
+  lavapipe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Ensure Determinate Nix + ccache
+        run: bash ci/nix/setup-host.sh
+
+      - name: Configure R2 substituter for nix-daemon
+        env:
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${R2_PUBLIC_URL:-}" ]; then
+            echo "NIX_EXTRA_SUBSTITUTER=${R2_PUBLIC_URL%/}" >> "$GITHUB_ENV"
+          elif [ -n "${R2_ENDPOINT:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            sudo mkdir -p /root/.aws
+            umask 077
+            printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\nregion = auto\n' \
+              "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" | sudo tee /root/.aws/credentials >/dev/null
+            sudo chmod 600 /root/.aws/credentials
+            touch "$RUNNER_TEMP/nix-daemon-aws-creds"
+            echo "NIX_EXTRA_SUBSTITUTER=s3://${R2_BUCKET}?endpoint=${R2_ENDPOINT}&region=auto" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Android Lavapipe HAL
+        run: |
+          set -euo pipefail
+          NIX_ARGS=(build .#android-lavapipe --print-build-logs)
+          if [ -n "${NIX_EXTRA_SUBSTITUTER:-}" ]; then
+            NIX_ARGS+=(--option extra-substituters "$NIX_EXTRA_SUBSTITUTER")
+          fi
+          nix "${NIX_ARGS[@]}"
+          cat result/lavapipe-info.txt | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup ephemeral nix-daemon R2 credentials
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/nix-daemon-aws-creds" ]; then
+            sudo rm -f /root/.aws/credentials
+            rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
+          fi
+
+      - name: Push Lavapipe + LLVM closure to R2
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          NIX_CACHE_SIGNING_KEY: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NIX_CACHE_SIGNING_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
+            echo "::notice::R2 cache secrets are not configured; skipping Lavapipe cache push."
+            exit 0
+          fi
+          KEY_FILE="$RUNNER_TEMP/nix-cache-key.pem"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s\n' "$NIX_CACHE_SIGNING_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          CACHE_PATHS=()
+          while IFS= read -r p; do [ -n "$p" ] && CACHE_PATHS+=("$p"); done < <(
+            nix build --no-link --print-out-paths .#android-lavapipe .#android-llvm
+          )
+          if command -v aws >/dev/null 2>&1; then
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh android-lavapipe "${CACHE_PATHS[@]}"
+          else
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" nix shell nixpkgs#awscli2 -c bash ci/nix/push-cache.sh android-lavapipe "${CACHE_PATHS[@]}"
+          fi
+
+      - name: Upload Lavapipe artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: mesa-lavapipe-android-arm64
+          path: |
+            result/lib/libvulkan_lvp.so
+            result/lib/vulkan.lvp.so
+            result/lavapipe-info.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish Lavapipe Release (on explicit release_tag)
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::Lavapipe release tag '$RELEASE_TAG' already exists; choose a new immutable tag." >&2
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "$RELEASE_TAG" \
+            --notes "Android aarch64 Mesa Lavapipe software Vulkan HAL for cloud device-smoke CI (built via Nix from ${GITHUB_SHA})." \
+            result/lib/libvulkan_lvp.so result/lib/vulkan.lvp.so result/lavapipe-info.txt

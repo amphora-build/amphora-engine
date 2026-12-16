@@ -79,6 +79,10 @@ build() {
   # $SRC/_amphora), so compile command lines are the same.
   local mode
   mode="$(printf %q "${AMPHORA_CCACHE:-restore}")"
+  if [ ! -x "$ROOT/bst" ]; then
+    echo "dev/wine.sh: BuildStream './bst' is retired on this branch; build Android Wine on amphora-builder with 'nix build .#android-wine' and push with 'dev/push.sh --tree <dir>'." >&2
+    exit 1
+  fi
   "$ROOT/bst" shell --build wine/wine.bst \
     --mount "$SRC" /src --mount "$BUILD" /src/_amphora --mount "$CCACHE" /ccache \
     --mount "$ROOT/scripts" /dev-scripts \

@@ -210,9 +210,10 @@ do
     exit 1
   fi
 done
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # Verify 100% ExtraRFETable coverage of every ARM64EC stp(x29, x30) prologue across
 # all graphics DLLs (catches LLD --gc-sections / strip regressions that drop COMDAT .pdata).
-python3 "${CHECK_UNWIND_PY:-.bst/scripts/check-arm64ec-unwind.py}" \
+python3 "${CHECK_UNWIND_PY:-$SCRIPT_DIR/check-arm64ec-unwind.py}" \
   "$STAGE/lib/wine/dxvk/aarch64-windows/d3d8.dll" \
   "$STAGE/lib/wine/dxvk/aarch64-windows/d3d9.dll" \
   "$STAGE/lib/wine/dxvk/aarch64-windows/d3d10core.dll" \
@@ -237,7 +238,7 @@ done
 # verify every ELF's DT_NEEDED resolves cleanly, and verify Wine's SONAME_*
 # macros match what the runtime or NDK provides.
 ndk_sysroot_libs="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/$min_sdk"
-android_sys_list="${ANDROID_SYSTEM_LIBS_TXT:-.bst/scripts/android-system-libs.txt}"
+android_sys_list="${ANDROID_SYSTEM_LIBS_TXT:-$SCRIPT_DIR/android-system-libs.txt}"
 test -d "$ndk_sysroot_libs" || { echo "missing NDK sysroot libs dir: $ndk_sysroot_libs" >&2; exit 1; }
 test -f "$android_sys_list" || { echo "missing Android system libs snapshot: $android_sys_list" >&2; exit 1; }
 
