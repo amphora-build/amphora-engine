@@ -1,0 +1,39 @@
+# Apple Silicon (aarch64-darwin) build helpers for Amphora.
+#
+# Design principles:
+#   1. Zero `/opt/homebrew` runtime leakage: every third-party library comes
+#      from pinned Nix inputs (with small leaf C libs built static where clean).
+#   2. Every linked Mach-O carries `-Wl,-headerpad_max_install_names` so final
+#      runtime assembly can rewrite LC_ID_DYLIB/LC_LOAD_DYLIB to `@rpath/` and
+#      re-sign deterministically.
+#   3. Controlled Xcode 27 / Metal 4 SDK bridge (`__noChroot = true`) is ONLY
+#      enabled on derivations that genuinely invoke Apple's Metal compiler,
+#      Xcode SDK frameworks, or shared `/var/cache/ccache`.
+{ pkgs, pins }:
+let
+  deploymentTarget = pins.macos.deploymentTarget;
+in
+{
+  inherit deploymentTarget;
+
+  # Shell prelude for derivations that use Apple's Xcode SDK (Metal 4 / AppKit / CoreAudio).
+  xcodeSdkPrelude = ''
+    export DEVELOPER_DIR="''${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+    export SDKROOT="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
+    export MACOSX_DEPLOYMENT_TARGET="${deploymentTarget}"
+    export XCODE_CC="/usr/bin/clang"
+    export XCODE_CXX="/usr/bin/clang++"
+    test -d "$SDKROOT" || { echo "error: Xcode macOS SDK not found at $SDKROOT" >&2; exit 1; }
+  '';
+
+  # Standard Mach-O flags for relocatable arm64 binaries/dylibs.
+  commonCflags = "-O2 -arch arm64 -mmacosx-version-min=${deploymentTarget}";
+  commonLdflags = "-arch arm64 -mmacosx-version-min=${deploymentTarget} -Wl,-headerpad_max_install_names";
+
+  # Build a merged sysroot from static/shared macOS support libraries.
+  mkMacosSysroot = name: deps:
+    pkgs.symlinkJoin {
+      name = "macos-sysroot-${name}";
+      paths = deps;
+    };
+}

@@ -1,0 +1,145 @@
+# Self-contained, de-Nixified Apple Silicon macOS runtime archive.
+#
+# Assembles Wine 12 + FEX 2612.1 + KosmicKrisp + shared DXVK/vkd3d-proton/Fonts
+# + Fossilize, rewrites every Mach-O to `@rpath/` (zero `/nix/store` or
+# `/opt/homebrew` references), enforces `check-macho-hygiene.py` and
+# `check-arm64ec-unwind.py`, and emits a reproducible `.tar.xz` + `.sha256` +
+# `runtime.env` ready for GitHub Release & `amphora-cache`.
+{ pkgs, pins, root, wine, fex, kosmickrisp, dxvk, vkd3dProton, fonts, fossilize }:
+let
+  wineShort = builtins.substring 0 12 pins.macos.wine.rev;
+  fexShort = builtins.substring 0 7 pins.macos.fex.rev;
+  mesaShort = pins.macos.mesa.short;
+  runtimeName = "amphora-macos-arm64-wine-${pins.macos.wine.tag}-${wineShort}-fex-${fexShort}-kk-${mesaShort}";
+in
+pkgs.stdenvNoCC.mkDerivation {
+  pname = "amphora-macos-runtime";
+  version = "${pins.macos.wine.tag}-${wineShort}";
+  dontUnpack = true;
+
+  __noChroot = true;
+  dontFixup = true;
+  dontStrip = true;
+
+  nativeBuildInputs = [
+    pkgs.python3
+    pkgs.gnutar
+    pkgs.xz
+    pkgs.coreutils
+    pkgs.findutils
+  ];
+
+  buildPhase = ''
+    STAGE="$PWD/stage"
+    mkdir -p "$STAGE"
+
+    echo "==> Staging Wine 12 (${pins.macos.wine.tag})"
+    cp -a ${wine}/. "$STAGE/"
+    chmod -R u+w "$STAGE"
+
+    UNIX_LIB="$STAGE/lib/wine/aarch64-unix"
+    WIN_LIB="$STAGE/lib/wine/aarch64-windows"
+    mkdir -p "$UNIX_LIB" "$WIN_LIB" "$STAGE/lib" "$STAGE/share/fonts"
+
+    echo "==> Staging FEX ${pins.macos.fex.version} (PE + Darwin hardware-TSO UnixLib)"
+    cp -f ${fex}/lib/wine/aarch64-windows/libarm64ecfex.dll "$WIN_LIB/"
+    cp -f ${fex}/lib/wine/aarch64-windows/libwow64fex.dll "$WIN_LIB/"
+    cp -f ${fex}/lib/wine/aarch64-unix/libarm64ecfex.so "$UNIX_LIB/"
+    cp -f ${fex}/lib/wine/aarch64-unix/libwow64fex.so "$UNIX_LIB/"
+
+    echo "==> Staging Mesa KosmicKrisp (${mesaShort})"
+    cp -f ${kosmickrisp}/lib/libvulkan_kosmickrisp.dylib "$STAGE/lib/"
+    ln -sfn "../../libvulkan_kosmickrisp.dylib" "$UNIX_LIB/libvulkan_kosmickrisp.dylib"
+    ICD_DIR="$UNIX_LIB/wine.app/Contents/Resources/vulkan/icd.d"
+    mkdir -p "$ICD_DIR"
+    cat > "$ICD_DIR/kosmickrisp_icd.json" <<'EOF'
+{
+    "file_format_version": "1.0.1",
+    "ICD": {
+        "library_path": "../../../../../libvulkan_kosmickrisp.dylib",
+        "api_version": "1.4.0"
+    }
+}
+EOF
+
+    echo "==> Staging shared DXVK & vkd3d-proton ARM64EC/i386 PE DLLs"
+    mkdir -p "$STAGE/lib/wine/dxvk" "$STAGE/lib/wine/vkd3d-proton"
+    cp -a ${dxvk}/lib/wine/dxvk/. "$STAGE/lib/wine/dxvk/"
+    cp -a ${vkd3dProton}/lib/wine/vkd3d-proton/. "$STAGE/lib/wine/vkd3d-proton/"
+
+    echo "==> Staging shared Liberation + Noto CJK fonts"
+    cp -a ${fonts}/share/fonts/. "$STAGE/share/fonts/"
+
+    echo "==> Staging native Darwin Fossilize"
+    if [ -f ${fossilize}/bin/fossilize-replay ]; then
+      cp -f ${fossilize}/bin/fossilize-replay "$STAGE/bin/"
+    fi
+    for d in ${fossilize}/lib/*.dylib; do
+      [ -f "$d" ] && cp -f "$d" "$STAGE/lib/"
+    done
+
+    # Drop headers / manpages / static archives not needed at runtime.
+    rm -rf "$STAGE/include" "$STAGE/share/man" "$STAGE/lib/pkgconfig"
+
+    echo "==> De-Nixifying & relocating all Mach-O binaries to @rpath"
+    python3 ${root}/ci/nix/relocate-macho.py "$STAGE" --identity -
+
+    echo "==> Gate 1: Mach-O self-containment & signature hygiene"
+    python3 ${root}/ci/nix/check-macho-hygiene.py "$STAGE"
+
+    echo "==> Gate 2: ARM64EC ExtraRFETable unwind coverage"
+    python3 ${root}/scripts/check-arm64ec-unwind.py \
+      "$WIN_LIB/libarm64ecfex.dll" \
+      "$STAGE"/lib/wine/dxvk/aarch64-windows/*.dll \
+      "$STAGE"/lib/wine/vkd3d-proton/aarch64-windows/*.dll
+
+    FILES="$(find "$STAGE" -type f -o -type l | wc -l | tr -d ' ')"
+    BYTES="$(python3 -c 'import os,sys; print(sum(os.lstat(os.path.join(r,f)).st_size for r,_,fs in os.walk(sys.argv[1]) for f in fs))' "$STAGE")"
+
+    cat > "$STAGE/amphora-runtime.json" <<EOF
+{
+  "format": 2,
+  "target": "macos-arm64-darwin",
+  "name": "${runtimeName}",
+  "wine": { "tag": "${pins.macos.wine.tag}", "commit": "${pins.macos.wine.rev}" },
+  "fex": { "version": "${pins.macos.fex.version}", "commit": "${pins.macos.fex.rev}" },
+  "kosmickrisp": { "commit": "${pins.macos.mesa.rev}" },
+  "dxvk": { "version": "${pins.common.dxvk.describe}", "commit": "${pins.common.dxvk.rev}" },
+  "vkd3dProton": { "version": "${pins.common.vkd3dProton.describe}", "commit": "${pins.common.vkd3dProton.rev}" },
+  "files": $FILES,
+  "bytes": $BYTES
+}
+EOF
+  '';
+
+  installPhase = ''
+    mkdir -p "$out/artifacts" "$out/unpacked"
+    cp -a "$PWD/stage/." "$out/unpacked/"
+
+    ARCHIVE="$out/artifacts/${runtimeName}.tar.xz"
+    tar --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner \
+      -C "$PWD/stage" -cf - . | xz -T0 -6 > "$ARCHIVE"
+
+    SHA256="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
+    SIZE="$(wc -c < "$ARCHIVE" | tr -d ' ')"
+    FILES="$(find "$PWD/stage" -type f -o -type l | wc -l | tr -d ' ')"
+    BYTES="$(python3 -c 'import os,sys; print(sum(os.lstat(os.path.join(r,f)).st_size for r,_,fs in os.walk(sys.argv[1]) for f in fs))' "$PWD/stage")"
+
+    printf '%s  %s\n' "$SHA256" "${runtimeName}.tar.xz" > "$ARCHIVE.sha256"
+    cat > "$out/artifacts/runtime.env" <<EOF
+RUNTIME_TARGET=macos-arm64-darwin
+RUNTIME_NAME=${runtimeName}
+RUNTIME_ARCHIVE=${runtimeName}.tar.xz
+RUNTIME_SHA256=$SHA256
+RUNTIME_SIZE=$SIZE
+RUNTIME_FILES=$FILES
+RUNTIME_BYTES=$BYTES
+WINE_VERSION=${pins.macos.wine.tag}
+WINE_COMMIT=${pins.macos.wine.rev}
+FEX_VERSION=FEX-${pins.macos.fex.version}-g${fexShort}
+DXVK_VERSION=${pins.common.dxvk.describe}
+VKD3D_VERSION=${pins.common.vkd3dProton.describe}
+MESA_VERSION=main-${mesaShort}
+EOF
+  '';
+}

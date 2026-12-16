@@ -7,3 +7,7 @@
 .DS_Store
 # Python bytecode (ci/ scripts run on the dev VM)
 __pycache__/
+
+# Nix build output symlinks
+result
+result-*

@@ -1,0 +1,18 @@
+Subject: [PATCH] wsi/metal: keep at least three drawables for FIFO pacing
+
+Adapted for Mesa main (10ee274). The Metal surface reports minImageCount 3,
+but apps that request 2 images stall in nextDrawable() on FIFO because one
+drawable is always on screen. Clamp maximumDrawableCount to >= 3.
+---
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -167,7 +167,7 @@ wsi_metal_layer_configure(const CAMetalLayer *metal_layer,
+       metal_layer.allowsNextDrawableTimeout = YES;
+       metal_layer.framebufferOnly = framebuffer_only;
+ 
+-      metal_layer.maximumDrawableCount = image_count;
++      metal_layer.maximumDrawableCount = image_count < 3 ? 3 : image_count;
+       metal_layer.drawableSize = (CGSize){.width = width, .height = height};
+       metal_layer.opaque = enable_opaque;
+       metal_layer.displaySyncEnabled = !enable_immediate;

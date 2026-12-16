@@ -1,0 +1,99 @@
+ntdll: Fill the ARM64 ID registers on macOS from the FEAT sysctls.
+
+get_core_id_regs_arm64() was a stub outside Linux, so Wine on macOS left out the
+"CP xxxx" values under HKLM\Hardware\Description\System\CentralProcessor\<n>. FEX
+reads its host features from those values, so on macOS it assumed a bare ARMv8.0 CPU:
+x86 programs saw no SSE4.2, AES or PCLMUL (and so no x86-64-v2), and FEX skipped
+LSE atomics and LRCPC in its x86 memory-ordering emulation.
+
+macOS traps user-space reads of the ID registers, so this builds the fields from
+hw.optional.arm.FEAT_*. CTR_EL0 traps as well, so it describes 64-byte cache lines with
+IDC and DIC clear, which makes callers always do full cache maintenance.
+
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -2118,6 +2118,84 @@
+ 
+ #undef READ_ID_REG
+ #undef STR
++    return regidx;
++}
++
++#elif defined(__APPLE__)
++
++/* macOS traps user-space reads of the ID registers, so build the fields that emulators
++ * such as FEX check from the hw.optional.arm.FEAT_* sysctls. Fields without a sysctl
++ * stay zero, which reads as "not implemented". */
++static DWORD get_core_id_regs_arm64( struct smbios_wine_id_reg_value_arm64 *regs,
++                                     WORD logical_thread_id )
++{
++    UINT64 isar0 = 0, isar1 = 0, isar2 = 0, pfr0 = 0, pfr1 = 0, mmfr1 = 0, mmfr2 = 0, ctr;
++    DWORD regidx = 0;
++
++    /* ID_AA64ISAR0_EL1 */
++    if (has_feature( "FEAT_AES" ))     isar0 |= (has_feature( "FEAT_PMULL" ) ? 2ull : 1ull) << 4;
++    if (has_feature( "FEAT_SHA1" ))    isar0 |= 1ull << 8;
++    if (has_feature( "FEAT_SHA256" ))  isar0 |= (has_feature( "FEAT_SHA512" ) ? 2ull : 1ull) << 12;
++    if (has_feature( "FEAT_CRC32" ))   isar0 |= 1ull << 16;
++    if (has_feature( "FEAT_LSE" ))     isar0 |= 2ull << 20;
++    if (has_feature( "FEAT_RDM" ))     isar0 |= 1ull << 28;
++    if (has_feature( "FEAT_SHA3" ))    isar0 |= 1ull << 32;
++    if (has_feature( "FEAT_DotProd" )) isar0 |= 1ull << 44;
++    if (has_feature( "FEAT_FHM" ))     isar0 |= 1ull << 48;
++    if (has_feature( "FEAT_FlagM" ))   isar0 |= (has_feature( "FEAT_FlagM2" ) ? 2ull : 1ull) << 52;
++    if (has_feature( "FEAT_RNG" ))     isar0 |= 1ull << 60;
++
++    /* ID_AA64ISAR1_EL1 */
++    if (has_feature( "FEAT_DPB" ))     isar1 |= (has_feature( "FEAT_DPB2" ) ? 2ull : 1ull) << 0;
++    if (has_feature( "FEAT_JSCVT" ))   isar1 |= 1ull << 12;
++    if (has_feature( "FEAT_FCMA" ))    isar1 |= 1ull << 16;
++    if (has_feature( "FEAT_LRCPC" ))
++        isar1 |= (has_feature( "FEAT_LRCPC3" ) ? 3ull : has_feature( "FEAT_LRCPC2" ) ? 2ull : 1ull) << 20;
++    if (has_feature( "FEAT_FRINTTS" )) isar1 |= 1ull << 32;
++    if (has_feature( "FEAT_SB" ))      isar1 |= 1ull << 36;
++    if (has_feature( "FEAT_SPECRES" )) isar1 |= 1ull << 40;
++    if (has_feature( "FEAT_BF16" ))    isar1 |= (has_feature( "FEAT_EBF16" ) ? 2ull : 1ull) << 44;
++    if (has_feature( "FEAT_I8MM" ))    isar1 |= 1ull << 52;
++
++    /* ID_AA64ISAR2_EL1 */
++    if (has_feature( "FEAT_WFxT" ))    isar2 |= 2ull << 0;
++    if (has_feature( "FEAT_RPRES" ))   isar2 |= 1ull << 4;
++    if (has_feature( "FEAT_MOPS" ))    isar2 |= 1ull << 16;
++    if (has_feature( "FEAT_CSSC" ))    isar2 |= 1ull << 52;
++
++    /* ID_AA64PFR0_EL1: AArch64-only EL0 and EL1, FP and AdvSIMD (with half precision
++     * when FEAT_FP16 is there), no SVE */
++    pfr0 = 1ull << 0 | 1ull << 4;
++    if (has_feature( "FEAT_FP16" ))    pfr0 |= 1ull << 16 | 1ull << 20;
++    if (has_feature( "FEAT_DIT" ))     pfr0 |= 1ull << 48;
++    if (has_feature( "FEAT_CSV2" ))    pfr0 |= 1ull << 56;
++    if (has_feature( "FEAT_CSV3" ))    pfr0 |= 1ull << 60;
++
++    /* ID_AA64PFR1_EL1 */
++    if (has_feature( "FEAT_BTI" ))     pfr1 |= 1ull << 0;
++    if (has_feature( "FEAT_SSBS" ))    pfr1 |= 1ull << 4;
++
++    /* ID_AA64MMFR1_EL1 and ID_AA64MMFR2_EL1 */
++    if (has_feature( "FEAT_AFP" ))     mmfr1 |= 1ull << 44;
++    if (has_feature( "FEAT_LSE2" ))    mmfr2 |= 1ull << 32;
++
++    /* CTR_EL0 traps too, so describe 64-byte cache lines, which is no larger than any
++     * Apple core's, with IDC and DIC clear, so that callers always do full cache
++     * maintenance: RES1, CWG and ERG of 16 words, DminLine and IminLine of 16 words,
++     * PIPT instruction cache */
++    ctr = 1ull << 31 | 4ull << 24 | 4ull << 20 | 4ull << 16 | 3ull << 14 | 4ull << 0;
++
++    /* MIDR_EL1's part number isn't exposed either, so only name the implementer (Apple)
++     * and the architecture */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4000, 0x61ull << 24 | 0xfull << 16 };
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4020, pfr0 };  /* ID_AA64PFR0_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4021, pfr1 };  /* ID_AA64PFR1_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4030, isar0 }; /* ID_AA64ISAR0_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4031, isar1 }; /* ID_AA64ISAR1_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4032, isar2 }; /* ID_AA64ISAR2_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4039, mmfr1 }; /* ID_AA64MMFR1_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x403a, mmfr2 }; /* ID_AA64MMFR2_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x5801, ctr };   /* CTR_EL0 */
+     return regidx;
+ }
+ 

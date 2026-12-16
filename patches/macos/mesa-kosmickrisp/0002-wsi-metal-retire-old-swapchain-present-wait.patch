@@ -1,0 +1,77 @@
+diff --git a/src/vulkan/wsi/wsi_common_metal.c b/src/vulkan/wsi/wsi_common_metal.c
+index b1e3f2e..8a5cb31 100644
+--- a/src/vulkan/wsi/wsi_common_metal.c
++++ b/src/vulkan/wsi/wsi_common_metal.c
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include "vk_device.h"
+ #include "vk_instance.h"
+ #include "vk_physical_device.h"
+ #include "vk_util.h"
+@@ -348,6 +349,7 @@ struct wsi_metal_present_info {
+ 
+    struct u_cnd_monotonic present_id_cond;
+    uint64_t present_id;
++   bool retired;
+ };
+ 
+ struct wsi_metal_swapchain {
+@@ -730,6 +732,12 @@ wsi_metal_swapchain_wait_for_present(struct wsi_swapchain *wsi_chain,
+    struct wsi_metal_swapchain *chain = (struct wsi_metal_swapchain *)wsi_chain;
+    struct wsi_metal_present_info *present_info = chain->present_info;
+ 
++   mtx_lock(&present_info->mutex);
++   bool already_retired = present_info->retired;
++   mtx_unlock(&present_info->mutex);
++   if (already_retired)
++      return VK_ERROR_OUT_OF_DATE_KHR;
++
+    struct timespec abs_timespec;
+    uint64_t abs_timeout = 0;
+ 
+@@ -746,7 +754,7 @@ wsi_metal_swapchain_wait_for_present(struct wsi_swapchain *wsi_chain,
+    timespec_from_nsec(&abs_timespec, abs_timeout);
+ 
+    mtx_lock(&present_info->mutex);
+-   while (present_info->present_id < waitValue) {
++   while (present_info->present_id < waitValue && !present_info->retired) {
+       int ret = u_cnd_monotonic_timedwait(&present_info->present_id_cond,
+                                           &present_info->mutex,
+                                           &abs_timespec);
+@@ -759,6 +767,8 @@ wsi_metal_swapchain_wait_for_present(struct wsi_swapchain *wsi_chain,
+          break;
+       }
+    }
++   if (present_info->retired && present_info->present_id < waitValue)
++      result = VK_ERROR_OUT_OF_DATE_KHR;
+ 
+    mtx_unlock(&present_info->mutex);
+    return result;
+@@ -977,6 +987,25 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    if (is_sw_driver)
+       chain->blit_context = wsi_create_metal_layer_blit_context();
+ 
++   if (pCreateInfo->oldSwapchain != VK_NULL_HANDLE) {
++      VK_FROM_HANDLE(wsi_metal_swapchain, old_chain, pCreateInfo->oldSwapchain);
++      if (old_chain && old_chain->present_info) {
++         mtx_lock(&old_chain->present_info->mutex);
++         old_chain->present_info->retired = true;
++         u_cnd_monotonic_broadcast(&old_chain->present_info->present_id_cond);
++         mtx_unlock(&old_chain->present_info->mutex);
++      }
++      if (old_chain && old_chain->base.present_id_timeline) {
++         VK_FROM_HANDLE(vk_device, vk_dev, device);
++         const VkSemaphoreSignalInfo signal_info = {
++            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO,
++            .semaphore = old_chain->base.present_id_timeline,
++            .value = UINT64_MAX,
++         };
++         vk_dev->dispatch_table.SignalSemaphore(device, &signal_info);
++      }
++   }
++
+    *swapchain_out = &chain->base;
+ 
+    return VK_SUCCESS;

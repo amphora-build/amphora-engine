@@ -1,44 +1,27 @@
-# Cheap checks on every push and PR; they run in seconds.
 name: lint
 
 on:
   push:
   pull_request:
-  workflow_dispatch:
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 
-      - name: shellcheck
+      - name: Install Determinate Nix
+        uses: DeterminateSystems/nix-installer-action@main
+
+      - name: Shellcheck & bash syntax
         run: |
-          mapfile -t scripts < <(find . -name '*.sh' -not -path './.git/*' -not -path './.bst/*' -not -path './out/*' | sort)
-          scripts+=(./bst)
-          printf 'checking %d scripts\n' "${#scripts[@]}"
-          shellcheck -S warning -f gcc "${scripts[@]}"
+          find ci/nix scripts dev -name '*.sh' -print0 | xargs -0 -n1 bash -n
+          find ci/nix scripts dev -name '*.sh' -exec shellcheck -S warning -f gcc {} +
 
-      - name: bash -n
+      - name: Python compile & pins validation
         run: |
-          find . -name '*.sh' -not -path './.git/*' -not -path './.bst/*' -not -path './out/*' -print0 | xargs -0 -n1 bash -n
-          bash -n ./bst
+          find ci scripts -name '*.py' -print0 | xargs -0 python3 -m py_compile
+          python3 ci/nix/check-pins.py .
 
-      - name: python compiles
-        run: find . -name '*.py' -not -path './.git/*' -not -path './.bst/*' -not -path './out/*' -print0 | xargs -0 python3 -m py_compile
-
-      - name: python unit tests
-        run: python3 -m unittest discover -s ci -p 'test_*.py'
-
-      - name: executable bit on entrypoints
-        run: test -x bst
-
-      - name: BuildStream inline commands are POSIX sh
-        run: |
-          # BuildStream runs *-commands via `sh -c -e`; the Ubuntu SDK's /bin/sh
-          # is dash. Bash logic belongs in scripts/*.sh.
-          python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
-          python3 ci/lint/check-bst-inline-sh.py
-
-      - name: repeated pins agree
-        run: python3 ci/lint/check-pins.py
+      - name: Nix flake check (evaluation + checks)
+        run: nix flake check --no-build
