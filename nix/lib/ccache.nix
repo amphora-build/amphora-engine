@@ -28,9 +28,14 @@
         return 0
       fi
 
-      if [ -d "$cache_root" ] && mkdir -p "$target_dir" 2>/dev/null && [ -w "$target_dir" ]; then
+      if [ -d "$cache_root" ]; then
+        ( umask 0000 && mkdir -p "$target_dir" ) 2>/dev/null || true
+        chmod 2777 "$target_dir" 2>/dev/null || chmod g+w "$target_dir" 2>/dev/null || true
+      fi
+
+      if [ -d "$target_dir" ] && [ -w "$target_dir" ]; then
         export CCACHE_DIR="$target_dir"
-        export CCACHE_UMASK=002
+        export CCACHE_UMASK=000
         export CCACHE_NOHASHDIR=1
         export CCACHE_SLOPPINESS="time_macros,include_file_mtime,include_file_ctime"
         export CCACHE_MAXSIZE="''${AMPHORA_CCACHE_MAXSIZE:-10G}"
