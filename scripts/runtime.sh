@@ -55,6 +55,7 @@ cp -a "$WINE_ROOT/bin/wineserver" "$STAGE/bin/"
 cp -a "$WINE_ROOT/lib/wine" "$STAGE/lib/"
 cp -a "$WINE_ROOT/share/wine" "$STAGE/share/"
 cp -a "$FONTS_ROOT/share/fonts" "$STAGE/share/"
+chmod -R u+w "$STAGE"
 syslibs=(
   libfreetype.so
   libgmp.so libnettle.so.8 libhogweed.so.6 libgnutls.so
@@ -88,6 +89,7 @@ cp "$TURNIP_ROOT/lib/libvulkan_freedreno.so" "$STAGE/lib/libvulkan_freedreno.so"
 cp "$WRAPPER_ROOT/lib/libvulkan_wrapper.so" "$STAGE/lib/libvulkan_wrapper.so"
 cp "$FOSSILIZE_ROOT/lib/libVkLayer_fossilize.so" "$STAGE/lib/libVkLayer_fossilize.so"
 cp "$FOSSILIZE_ROOT/bin/fossilize-replay" "$STAGE/bin/fossilize-replay"
+chmod -R u+w "$STAGE"
 # Proton's FEX_Config.json at the tag the Wine follows: FEX's global defaults.
 # The SDK points FEX_APP_CONFIG_LOCATION here; per-game values go in FEX_APP_CONFIG.
 # AppOverrides disables X87ReducedPrecision only for installers (Inno Setup's *.tmp
