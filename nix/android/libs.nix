@@ -243,13 +243,26 @@ let
     '';
   } // (androidLib.commonEnv sys));
 
+  gstHostPkgConfig = pkgs.writeShellScript "pkg-config-for-build" ''
+    unset PKG_CONFIG_SYSROOT_DIR PKG_CONFIG_PATH
+    export PKG_CONFIG_LIBDIR="${pkgs.glib.dev}/lib/pkgconfig"
+    exec "${pkgs.pkg-config-unwrapped}/bin/pkg-config" "$@"
+  '';
+  gstNativeFile = pkgs.writeText "meson-gst-native.ini" ''
+    [binaries]
+    pkg-config = '${gstHostPkgConfig}'
+    glib-mkenums = '${pkgs.glib.dev}/bin/glib-mkenums'
+    glib-genmarshal = '${pkgs.glib.dev}/bin/glib-genmarshal'
+  '';
+
   gstreamer = androidLib.mkAndroidMeson {
     pname = "android-gstreamer";
     version = L.gstreamer.version;
     src = fetchTar L.gstreamer;
     deps = [ glib ];
-    nativeBuildInputs = [ pkgs.bison pkgs.flex ];
+    nativeBuildInputs = [ pkgs.bison pkgs.flex pkgs.glib.dev ];
     mesonFlags = [
+      "--native-file=${gstNativeFile}"
       "-Dintrospection=disabled" "-Ddoc=disabled" "-Dtests=disabled"
       "-Dexamples=disabled" "-Dbenchmarks=disabled" "-Dtools=disabled"
       "-Dbash-completion=disabled" "-Dptp-helper-permissions=none"
@@ -265,7 +278,9 @@ let
     version = L.gstPluginsBase.version;
     src = fetchTar L.gstPluginsBase;
     deps = [ glib gstreamer libogg ];
+    nativeBuildInputs = [ pkgs.glib.dev ];
     mesonFlags = [
+      "--native-file=${gstNativeFile}"
       "-Dauto_features=disabled" "-Dadder=enabled" "-Dapp=enabled"
       "-Daudioconvert=enabled" "-Daudioresample=enabled" "-Dogg=enabled"
       "-Dpbtypes=enabled" "-Dplayback=enabled" "-Dtypefind=enabled"
@@ -282,7 +297,9 @@ let
     version = L.gstPluginsGood.version;
     src = fetchTar L.gstPluginsGood;
     deps = [ glib gstreamer gstPluginsBase ];
+    nativeBuildInputs = [ pkgs.glib.dev ];
     mesonFlags = [
+      "--native-file=${gstNativeFile}"
       "-Dauto_features=disabled" "-Daudioparsers=enabled" "-Dautodetect=enabled"
       "-Davi=enabled" "-Disomp4=enabled" "-Dmatroska=enabled"
       "-Dwavparse=enabled" "-Dorc=disabled" "-Dnls=disabled"
@@ -297,7 +314,9 @@ let
     version = L.gstPluginsBad.version;
     src = fetchTar L.gstPluginsBad;
     deps = [ glib gstreamer gstPluginsBase ];
+    nativeBuildInputs = [ pkgs.glib.dev ];
     mesonFlags = [
+      "--native-file=${gstNativeFile}"
       "-Dauto_features=disabled" "-Dvideoparsers=enabled"
       "-Dmpegtsdemux=enabled" "-Daudiobuffersplit=enabled"
       "-Dorc=disabled" "-Dnls=disabled"
@@ -312,7 +331,8 @@ let
     version = L.gstPluginsUgly.version;
     src = fetchTar L.gstPluginsUgly;
     deps = [ glib gstreamer gstPluginsBase ];
-    mesonFlags = [ "-Dauto_features=disabled" "-Dasfdemux=enabled" "-Dorc=disabled" "-Dnls=disabled" ];
+    nativeBuildInputs = [ pkgs.glib.dev ];
+    mesonFlags = [ "--native-file=${gstNativeFile}" "-Dauto_features=disabled" "-Dasfdemux=enabled" "-Dorc=disabled" "-Dnls=disabled" ];
     postInstall = ''
       find "$out/usr/lib" -type f -name 'libgst*.so*' -exec "$STRIP" --strip-unneeded {} +
     '';
@@ -323,7 +343,8 @@ let
     version = L.gstLibav.version;
     src = fetchTar L.gstLibav;
     deps = [ glib gstreamer gstPluginsBase ffmpeg ];
-    mesonFlags = [ "-Ddoc=disabled" "-Dtests=disabled" ];
+    nativeBuildInputs = [ pkgs.glib.dev ];
+    mesonFlags = [ "--native-file=${gstNativeFile}" "-Ddoc=disabled" "-Dtests=disabled" ];
     postInstall = ''
       find "$out/usr/lib" -type f -name 'libgst*.so*' -exec "$STRIP" --strip-unneeded {} +
     '';
