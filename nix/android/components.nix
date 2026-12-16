@@ -245,7 +245,7 @@ let
     TARGET_TRIPLE = A.targetTriple;
     ANDROID_NDK_HOME = "${androidNdk}";
     LLVM_MINGW_ROOT = "${llvmMingw}";
-    TARGET_SYSROOT = "${androidLibs.sysroot}";
+    TARGET_SYSROOT = "${androidLibs.wineSysroot}";
     HOST_FREETYPE = "${hostFreetype}";
     WINE_PREFIX = "/opt/wine";
     AMPHORA_CCACHE = "local";

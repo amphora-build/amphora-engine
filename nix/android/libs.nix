@@ -300,9 +300,11 @@ let
     nativeBuildInputs = [ pkgs.glib.dev ];
     mesonFlags = [
       "--native-file=${gstNativeFile}"
-      "-Dauto_features=disabled" "-Daudioparsers=enabled" "-Dautodetect=enabled"
-      "-Davi=enabled" "-Disomp4=enabled" "-Dmatroska=enabled"
-      "-Dwavparse=enabled" "-Dorc=disabled" "-Dnls=disabled"
+      "-Dauto_features=disabled" "-Dapetag=enabled" "-Daudioparsers=enabled"
+      "-Dautodetect=enabled" "-Davi=enabled" "-Ddebugutils=enabled"
+      "-Ddeinterlace=enabled" "-Dicydemux=enabled" "-Did3demux=enabled"
+      "-Disomp4=enabled" "-Dmatroska=enabled" "-Dvideobox=enabled"
+      "-Dvideofilter=enabled" "-Dwavparse=enabled" "-Dorc=disabled" "-Dnls=disabled"
     ];
     postInstall = ''
       find "$out/usr/lib" -type f -name 'libgst*.so*' -exec "$STRIP" --strip-unneeded {} +
@@ -332,7 +334,7 @@ let
     src = fetchTar L.gstPluginsUgly;
     deps = [ glib gstreamer gstPluginsBase ];
     nativeBuildInputs = [ pkgs.glib.dev ];
-    mesonFlags = [ "--native-file=${gstNativeFile}" "-Dauto_features=disabled" "-Dasfdemux=enabled" "-Dorc=disabled" "-Dnls=disabled" ];
+    mesonFlags = [ "--native-file=${gstNativeFile}" "-Dauto_features=disabled" "-Dgpl=disabled" "-Dasfdemux=enabled" "-Dnls=disabled" ];
     postInstall = ''
       find "$out/usr/lib" -type f -name 'libgst*.so*' -exec "$STRIP" --strip-unneeded {} +
     '';
@@ -360,7 +362,20 @@ let
     ];
   };
 
-  # Unified sysroot staged into Wine & runtime assembly.
+  # Minimal compile-time sysroot for Wine (excludes runtime-only GStreamer plugins
+  # so plugin changes never invalidate Wine builds).
+  wineSysroot = androidLib.mkAndroidSysroot "wine-build" [
+    freetype
+    gmp
+    nettle
+    gnutls
+    glib
+    ffmpeg
+    gstreamer
+    gstPluginsBase
+  ];
+
+  # Full runtime sysroot staged into final runtime assembly.
   sysroot = androidLib.mkAndroidSysroot "runtime-full" [
     freetype
     gmp
@@ -380,5 +395,5 @@ in
   inherit
     freetype gmp nettle gnutls libffi libiconv libogg pcre2 dav1d
     glib ffmpeg gstreamer gstPluginsBase gstPluginsGood gstPluginsBad
-    gstPluginsUgly gstLibav libdrm sysroot;
+    gstPluginsUgly gstLibav libdrm wineSysroot sysroot;
 }
