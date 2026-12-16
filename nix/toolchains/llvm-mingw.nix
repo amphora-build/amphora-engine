@@ -29,6 +29,7 @@ pkgs.stdenvNoCC.mkDerivation {
   dontAutoPatchelf = true;
   dontStrip = true;
   dontFixup = isDarwin;
+  autoPatchelfIgnoreMissingDeps = [ "libxml2.so.2" ];
 
   unpackPhase = ''
     mkdir -p src-root
@@ -39,6 +40,6 @@ pkgs.stdenvNoCC.mkDerivation {
     mkdir -p "$out"
     cp -a src-root/. "$out/"
   '' + pkgs.lib.optionalString (!isDarwin) ''
-    autoPatchelf --ignore-missing="libxml2.so.2" "$out/bin" "$out/lib"
+    autoPatchelf "$out/bin" "$out/lib"
   '';
 }

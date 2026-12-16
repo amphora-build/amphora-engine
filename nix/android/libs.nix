@@ -57,6 +57,9 @@ let
       "--with-include-path=${sys}/usr/include"
       "--with-lib-path=${sys}/usr/lib"
     ];
+    extraEnv = {
+      CC_FOR_BUILD = "${pkgs.gcc}/bin/gcc";
+    };
     postInstall = ''
       test -e "$out/usr/lib/libhogweed.so"
       find "$out/usr/lib" -type f \( -name 'libnettle.so*' -o -name 'libhogweed.so*' \) -exec "$STRIP" {} +

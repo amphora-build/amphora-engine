@@ -18,7 +18,7 @@ let
     ar = '${ndkBin}/llvm-ar'
     strip = '${ndkBin}/llvm-strip'
     ranlib = '${ndkBin}/llvm-ranlib'
-    pkg-config = '${pkgs.pkg-config}/bin/pkg-config'
+    pkg-config = '${pkgs.pkg-config-unwrapped}/bin/pkg-config'
 
     [built-in options]
     c_args = ['-fPIC', '-O2']
@@ -82,7 +82,7 @@ let
       dontStrip = true;
       nativeBuildInputs = [
         pkgs.gnumake
-        pkgs.pkg-config
+        pkgs.pkg-config-unwrapped
         pkgs.coreutils
         pkgs.findutils
         pkgs.gnused
@@ -141,7 +141,7 @@ let
       nativeBuildInputs = [
         pkgs.meson
         pkgs.ninja
-        pkgs.pkg-config
+        pkgs.pkg-config-unwrapped
         pkgs.python3
         pkgs.coreutils
         pkgs.findutils
@@ -199,7 +199,7 @@ let
       nativeBuildInputs = [
         pkgs.cmake
         pkgs.ninja
-        pkgs.pkg-config
+        pkgs.pkg-config-unwrapped
         pkgs.coreutils
         pkgs.findutils
       ] ++ nativeBuildInputs;

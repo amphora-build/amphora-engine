@@ -81,6 +81,9 @@ let
       (turnipPatchDir + "/tu-release-oversized-cs-bos-on-reset.patch")
       (turnipPatchDir + "/turnip-kgsl-preserve-tp-ubwc-flag-hint.patch")
     ];
+    postPatch = ''
+      patchShebangs --build .
+    '';
     TARGET_TRIPLE = A.targetTriple;
     ANDROID_NDK_HOME = "${androidNdk}";
     GLSLANG_ROOT = "${pkgs.glslang}";
@@ -155,6 +158,9 @@ let
       (wglPatchDir + "/wgl-prefer-rgba8-for-android-swapchain.patch")
       (wglPatchDir + "/zink-mali-packed-vertex-and-dual-src-blend.patch")
     ];
+    postPatch = ''
+      patchShebangs --build .
+    '';
     LLVM_MINGW_ROOT = "${llvmMingw}";
     GLSLANG_ROOT = "${pkgs.glslang}";
     HOST_CC = "${pkgs.gcc}/bin/gcc";
