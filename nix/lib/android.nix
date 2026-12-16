@@ -93,6 +93,7 @@ let
       ] ++ nativeBuildInputs;
 
       configurePhase = ''
+        patchShebangs --build .
         runHook preConfigure
         mkdir -p _build && cd _build
         ../configure \
@@ -149,6 +150,7 @@ let
       ] ++ nativeBuildInputs;
 
       configurePhase = ''
+        patchShebangs --build .
         runHook preConfigure
         meson setup _build . \
           --prefix=/usr \
@@ -205,6 +207,7 @@ let
       ] ++ nativeBuildInputs;
 
       configurePhase = ''
+        patchShebangs --build .
         runHook preConfigure
         cmake -S . -B _build -G Ninja \
           -DCMAKE_BUILD_TYPE=Release \
