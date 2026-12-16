@@ -515,6 +515,13 @@ fn cmd_run(root: &Path, work: &Path, args: &[String]) -> ExitCode {
         .stderr(Stdio::null())
         .status();
 
+    let fex_cache = work.join("fex-diskcache");
+    let _ = fs::create_dir_all(&fex_cache);
+    let fex_cache_win = format!(
+        "Z:{}\\",
+        fex_cache.to_string_lossy().replace('/', "\\")
+    );
+
     let mut cmd = Command::new(rt.join("bin/wine"));
     cmd.args(&args[idx..])
         .env("WINEPREFIX", &pfx)
@@ -526,7 +533,15 @@ fn cmd_run(root: &Path, work: &Path, args: &[String]) -> ExitCode {
         .env("DYLD_FALLBACK_LIBRARY_PATH", "")
         .env("GST_PLUGIN_SYSTEM_PATH_1_0", rt.join("lib/gstreamer-1.0"))
         .env("GST_REGISTRY_FORK", "no")
-        .env("GST_REGISTRY_1_0", pfx.join("gst-registry.bin"));
+        .env("GST_REGISTRY_1_0", pfx.join("gst-registry.bin"))
+        .env(
+            "FEX_DISKCACHE",
+            env::var("FEX_DISKCACHE").unwrap_or_else(|_| "1".into()),
+        )
+        .env(
+            "FEX_DISKCACHEPATH",
+            env::var("FEX_DISKCACHEPATH").unwrap_or(fex_cache_win),
+        );
 
     if backend == "metal" || backend == "mullion" {
         cmd.env("WINEDLLPATH", rt.join("lib/wine")).env(

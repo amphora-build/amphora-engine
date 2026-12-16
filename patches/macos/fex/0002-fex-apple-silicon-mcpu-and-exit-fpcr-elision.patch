@@ -1,0 +1,33 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 138d7ff..7b017a0 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -543,7 +543,7 @@ if (MCPU_POS EQUAL -1)
+   string(FIND "${CMAKE_CXX_FLAGS} ${CMAKE_C_FLAGS}" "-mtune" MCPU_POS)
+ endif()
+ 
+-if (MARCH_POS EQUAL -1)
++if (MARCH_POS EQUAL -1 AND MCPU_POS EQUAL -1)
+   if (NOT TUNE_ARCH STREQUAL "generic")
+     set(TUNE_ARCH_STRING "${TUNE_ARCH}")
+     if(ARCHITECTURE_arm64)
+diff --git a/Source/Windows/ARM64EC/Module.S b/Source/Windows/ARM64EC/Module.S
+index ce36c1d..a8c029d 100644
+--- a/Source/Windows/ARM64EC/Module.S
++++ b/Source/Windows/ARM64EC/Module.S
+@@ -55,10 +55,13 @@ BeginSimulation:
+   // Expects the target code address in x9
+ .global ExitFunctionEC
+ ExitFunctionEC:
+-  // Clear any the AFP NEP and AH bits in FPCR as native code won't expect their behaviour.
++  // Clear AFP NEP and AH bits in FPCR only when actually set (avoids serializing MSR FPCR on every Win32/DX/VK call).
+   mrs x17, fpcr
+-  and x17, x17, #~6 // NEP + AH
++  tst x17, #6 // NEP + AH
++  b.eq 1f
++  and x17, x17, #~6
+   msr fpcr, x17
++1:
+   ldr x17, [x18, #0x1788] // TEB->ChpeV2CpuAreaInfo
+   strb wzr, [x17, #0x0] // ChpeV2CpuAreaInfo->InSimulation
+   ldr x17, [x17, #0x20] // ChpeV2CpuAreaInfo->SuspendDoorbell
