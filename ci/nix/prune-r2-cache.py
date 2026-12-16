@@ -25,6 +25,7 @@ Requires `aws` CLI (preinstalled on GitHub runners and local macOS) and
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime
 import json
 import os
@@ -214,20 +215,24 @@ def main() -> int:
         except json.JSONDecodeError:
             print(f"warning: skipping malformed root manifest {rk}", file=sys.stderr)
 
-    # Resolve every live .narinfo -> referenced NAR URL(s).
+    # Resolve every live .narinfo -> referenced NAR URL(s) concurrently.
     live_narinfo_keys = {f"{h}.narinfo" for h in live_hashes}
     live_nar_keys: set[str] = set()
     missing_narinfo = 0
-    for key in sorted(live_narinfo_keys):
-        body = get_object_text(args.bucket, args.endpoint, key)
-        if body is None:
-            missing_narinfo += 1
-            continue
-        for line in body.splitlines():
-            if line.startswith("URL:"):
-                nar_rel = line.split(":", 1)[1].strip().lstrip("/")
-                if nar_rel:
-                    live_nar_keys.add(nar_rel)
+
+    def _fetch_narinfo(key: str) -> tuple[str, str | None]:
+        return key, get_object_text(args.bucket, args.endpoint, key)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+        for _, body in pool.map(_fetch_narinfo, sorted(live_narinfo_keys)):
+            if body is None:
+                missing_narinfo += 1
+                continue
+            for line in body.splitlines():
+                if line.startswith("URL:"):
+                    nar_rel = line.split(":", 1)[1].strip().lstrip("/")
+                    if nar_rel:
+                        live_nar_keys.add(nar_rel)
 
     if missing_narinfo:
         print(f"note: {missing_narinfo} live hashes had no .narinfo in R2 (expected if provided by cache.nixos.org).")

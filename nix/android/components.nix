@@ -3,13 +3,21 @@
 # battle-tested `scripts/*.sh` build logic and shared `/var/cache/ccache`.
 { pkgs, pins, root, androidLib, ccacheLib, androidNdk, llvmMingw, androidLibs, dxvk, vkd3dProton, fonts, sources }:
 let
+  P = import ../lib/path.nix;
   A = pins.android;
   mesaTar = pkgs.fetchurl {
     url = A.mesa.url;
     sha256 = A.mesa.sha256;
   };
   pyMesa = pkgs.python3.withPackages (ps: [ ps.mako ps.pyyaml ps.packaging ]);
+  checkUnwind = P.file (root + "/scripts/check-arm64ec-unwind.py");
+  hostFreetype = pkgs.symlinkJoin {
+    name = "amphora-host-freetype";
+    paths = [ pkgs.freetype pkgs.freetype.dev pkgs.zlib pkgs.zlib.dev pkgs.libpng pkgs.libpng.dev ];
+  };
 
+  fexPatchDir = P.dir "patches-android-fex" (root + "/patches/android/fex");
+  fexSh = P.file (root + "/scripts/fex.sh");
   fex = pkgs.stdenvNoCC.mkDerivation {
     pname = "amphora-android-fex";
     version = A.fex.describe;
@@ -19,12 +27,12 @@ let
     dontUseMesonConfigure = true;
     dontUseCmakeConfigure = true;
     dontUseNinjaBuild = true;
-    nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.python3 pkgs.coreutils pkgs.findutils ];
+    nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.python3 pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gawk pkgs.gnugrep ];
     patches = [
-      (root + "/patches/android/fex/unixlib-android.patch")
-      (root + "/patches/android/fex/suspend-all-threads-unlock.patch")
-      (root + "/patches/android/fex/maximum-processors-off-by-one.patch")
-      (root + "/patches/android/fex/fextl-fmt-allocator-mismatch.patch")
+      (fexPatchDir + "/unixlib-android.patch")
+      (fexPatchDir + "/suspend-all-threads-unlock.patch")
+      (fexPatchDir + "/maximum-processors-off-by-one.patch")
+      (fexPatchDir + "/fextl-fmt-allocator-mismatch.patch")
     ];
     TARGET_TRIPLE = A.targetTriple;
     ANDROID_NDK_HOME = "${androidNdk}";
@@ -34,20 +42,22 @@ let
     FEX_DESCRIBE = A.fex.describe;
     buildPhase = ''
       mkdir -p .bst/patches
-      cp -f ${root}/patches/android/fex/*.patch .bst/patches/
+      cp -f ${fexPatchDir}/*.patch .bst/patches/
       export JOBS="$NIX_BUILD_CORES"
-      bash ${root}/scripts/fex.sh build
+      bash ${fexSh} build
     '';
     installPhase = ''
       export INSTALL_ROOT="$PWD/_install"
       mkdir -p "$INSTALL_ROOT"
-      bash ${root}/scripts/fex.sh install
+      bash ${fexSh} install
       mkdir -p "$out"
       cp -a "$INSTALL_ROOT/opt/fex/." "$out/"
-      python3 ${root}/scripts/check-arm64ec-unwind.py "$out/lib/wine/aarch64-windows/libarm64ecfex.dll"
+      python3 ${checkUnwind} "$out/lib/wine/aarch64-windows/libarm64ecfex.dll"
     '';
   };
 
+  turnipPatchDir = P.dir "patches-android-turnip" (root + "/patches/android/mesa-turnip");
+  turnipSh = P.file (root + "/scripts/turnip.sh");
   turnip = pkgs.stdenvNoCC.mkDerivation {
     pname = "amphora-android-turnip";
     version = A.mesa.version;
@@ -57,37 +67,42 @@ let
     dontUseMesonConfigure = true;
     dontUseCmakeConfigure = true;
     dontUseNinjaBuild = true;
-    nativeBuildInputs = [ pkgs.meson pkgs.ninja pkgs.bison pkgs.flex pkgs.pkg-config pyMesa pkgs.glslang pkgs.coreutils pkgs.findutils ];
+    nativeBuildInputs = [
+      pkgs.meson pkgs.ninja pkgs.bison pkgs.flex pkgs.pkg-config pyMesa pkgs.glslang
+      pkgs.gcc pkgs.binutils pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gawk pkgs.gnugrep
+    ];
     patches = [
-      (root + "/patches/android/mesa-turnip/gralloc-fallback-qcom-ubwc-without-gmsm.patch")
-      (root + "/patches/android/mesa-turnip/nir-lower-explicit-io-keep-32bit-offset-wrap.patch")
-      (root + "/patches/android/mesa-turnip/tu-a830-indexed-draw-split.patch")
-      (root + "/patches/android/mesa-turnip/tu-a8xx-lrz-reset-cntl-after-flush.patch")
-      (root + "/patches/android/mesa-turnip/tu-flush-before-suspended-render-pass-chain.patch")
-      (root + "/patches/android/mesa-turnip/tu-keep-retained-lto-nir-serialized.patch")
-      (root + "/patches/android/mesa-turnip/tu-release-oversized-cs-bos-on-reset.patch")
-      (root + "/patches/android/mesa-turnip/turnip-kgsl-preserve-tp-ubwc-flag-hint.patch")
+      (turnipPatchDir + "/gralloc-fallback-qcom-ubwc-without-gmsm.patch")
+      (turnipPatchDir + "/nir-lower-explicit-io-keep-32bit-offset-wrap.patch")
+      (turnipPatchDir + "/tu-a830-indexed-draw-split.patch")
+      (turnipPatchDir + "/tu-a8xx-lrz-reset-cntl-after-flush.patch")
+      (turnipPatchDir + "/tu-flush-before-suspended-render-pass-chain.patch")
+      (turnipPatchDir + "/tu-keep-retained-lto-nir-serialized.patch")
+      (turnipPatchDir + "/tu-release-oversized-cs-bos-on-reset.patch")
+      (turnipPatchDir + "/turnip-kgsl-preserve-tp-ubwc-flag-hint.patch")
     ];
     TARGET_TRIPLE = A.targetTriple;
     ANDROID_NDK_HOME = "${androidNdk}";
+    GLSLANG_ROOT = "${pkgs.glslang}";
+    HOST_CC = "${pkgs.gcc}/bin/gcc";
     MESA_VERSION = A.mesa.version;
     TURNIP_PREFIX = "/opt/turnip";
     buildPhase = ''
       mkdir -p .bst/patches
-      cp -f ${root}/patches/android/mesa-turnip/*.patch .bst/patches/
-      export PATH="${pkgs.glslang}/bin:$PATH"
+      cp -f ${turnipPatchDir}/*.patch .bst/patches/
       export JOBS="$NIX_BUILD_CORES"
-      bash ${root}/scripts/turnip.sh build
+      bash ${turnipSh} build
     '';
     installPhase = ''
       export INSTALL_ROOT="$PWD/_install"
       mkdir -p "$INSTALL_ROOT"
-      bash ${root}/scripts/turnip.sh install
+      bash ${turnipSh} install
       mkdir -p "$out"
       cp -a "$INSTALL_ROOT/opt/turnip/." "$out/"
     '';
   };
 
+  wrapperSh = P.file (root + "/scripts/wrapper.sh");
   wrapper = pkgs.stdenvNoCC.mkDerivation {
     pname = "amphora-android-wrapper";
     version = builtins.substring 0 8 A.wrapper.rev;
@@ -97,25 +112,31 @@ let
     dontUseMesonConfigure = true;
     dontUseCmakeConfigure = true;
     dontUseNinjaBuild = true;
-    nativeBuildInputs = [ pkgs.meson pkgs.ninja pkgs.bison pkgs.flex pkgs.pkg-config pyMesa pkgs.glslang pkgs.coreutils pkgs.findutils ];
+    nativeBuildInputs = [
+      pkgs.meson pkgs.ninja pkgs.bison pkgs.flex pkgs.pkg-config pyMesa pkgs.glslang
+      pkgs.gcc pkgs.binutils pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gawk pkgs.gnugrep
+    ];
     TARGET_TRIPLE = A.targetTriple;
     ANDROID_NDK_HOME = "${androidNdk}";
+    GLSLANG_ROOT = "${pkgs.glslang}";
     WRAPPER_COMMIT = A.wrapper.rev;
     WRAPPER_PREFIX = "/opt/wrapper";
     buildPhase = ''
       export PATH="${pkgs.glslang}/bin:$PATH"
       export JOBS="$NIX_BUILD_CORES"
-      bash ${root}/scripts/wrapper.sh build
+      bash ${wrapperSh} build
     '';
     installPhase = ''
       export INSTALL_ROOT="$PWD/_install"
       mkdir -p "$INSTALL_ROOT"
-      bash ${root}/scripts/wrapper.sh install
+      bash ${wrapperSh} install
       mkdir -p "$out"
       cp -a "$INSTALL_ROOT/opt/wrapper/." "$out/"
     '';
   };
 
+  wglPatchDir = P.dir "patches-android-wgl" (root + "/patches/android/mesa-wgl");
+  wglSh = P.file (root + "/scripts/mesa-wgl.sh");
   mesaWgl = pkgs.stdenvNoCC.mkDerivation {
     pname = "amphora-android-mesa-wgl";
     version = A.mesa.version;
@@ -125,31 +146,38 @@ let
     dontUseMesonConfigure = true;
     dontUseCmakeConfigure = true;
     dontUseNinjaBuild = true;
-    nativeBuildInputs = [ pkgs.meson pkgs.ninja pkgs.bison pkgs.flex pkgs.pkg-config pyMesa pkgs.glslang pkgs.coreutils pkgs.findutils ];
+    nativeBuildInputs = [
+      pkgs.meson pkgs.ninja pkgs.bison pkgs.flex pkgs.pkg-config pyMesa pkgs.glslang
+      pkgs.gcc pkgs.binutils pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gawk pkgs.gnugrep
+    ];
     patches = [
-      (root + "/patches/android/mesa-wgl/detect-arch-mingw-arm64ec.patch")
-      (root + "/patches/android/mesa-wgl/wgl-prefer-rgba8-for-android-swapchain.patch")
-      (root + "/patches/android/mesa-wgl/zink-mali-packed-vertex-and-dual-src-blend.patch")
+      (wglPatchDir + "/detect-arch-mingw-arm64ec.patch")
+      (wglPatchDir + "/wgl-prefer-rgba8-for-android-swapchain.patch")
+      (wglPatchDir + "/zink-mali-packed-vertex-and-dual-src-blend.patch")
     ];
     LLVM_MINGW_ROOT = "${llvmMingw}";
+    GLSLANG_ROOT = "${pkgs.glslang}";
+    HOST_CC = "${pkgs.gcc}/bin/gcc";
     MESA_VERSION = A.mesa.version;
     MESA_WGL_PREFIX = "/opt/mesa-wgl";
     buildPhase = ''
       mkdir -p .bst/patches
-      cp -f ${root}/patches/android/mesa-wgl/*.patch .bst/patches/
+      cp -f ${wglPatchDir}/*.patch .bst/patches/
       export PATH="${pkgs.glslang}/bin:${llvmMingw}/bin:$PATH"
       export JOBS="$NIX_BUILD_CORES"
-      bash ${root}/scripts/mesa-wgl.sh build
+      bash ${wglSh} build
     '';
     installPhase = ''
       export INSTALL_ROOT="$PWD/_install"
       mkdir -p "$INSTALL_ROOT"
-      bash ${root}/scripts/mesa-wgl.sh install
+      bash ${wglSh} install
       mkdir -p "$out"
       cp -a "$INSTALL_ROOT/opt/mesa-wgl/." "$out/"
     '';
   };
 
+  fossilizePatchDir = P.dir "patches-android-fossilize" (root + "/patches/android/fossilize");
+  fossilizeSh = P.file (root + "/scripts/fossilize.sh");
   fossilize = pkgs.stdenvNoCC.mkDerivation {
     pname = "amphora-android-fossilize";
     version = builtins.substring 0 8 pins.common.fossilize.rev;
@@ -159,11 +187,11 @@ let
     dontUseMesonConfigure = true;
     dontUseCmakeConfigure = true;
     dontUseNinjaBuild = true;
-    nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.python3 pkgs.coreutils pkgs.findutils ];
+    nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.python3 pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gawk pkgs.gnugrep ];
     patches = [
-      (root + "/patches/android/fossilize/0001-android-bionic-env-and-no-libandroid.patch")
-      (root + "/patches/android/fossilize/0002-android-memfd-robust-replayer.patch")
-      (root + "/patches/android/fossilize/0003-android-turnip-hal-loader.patch")
+      (fossilizePatchDir + "/0001-android-bionic-env-and-no-libandroid.patch")
+      (fossilizePatchDir + "/0002-android-memfd-robust-replayer.patch")
+      (fossilizePatchDir + "/0003-android-turnip-hal-loader.patch")
     ];
     TARGET_TRIPLE = A.targetTriple;
     ANDROID_NDK_HOME = "${androidNdk}";
@@ -171,19 +199,20 @@ let
     FOSSILIZE_PREFIX = "/opt/fossilize";
     buildPhase = ''
       mkdir -p .bst/patches
-      cp -f ${root}/patches/android/fossilize/*.patch .bst/patches/
+      cp -f ${fossilizePatchDir}/*.patch .bst/patches/
       export JOBS="$NIX_BUILD_CORES"
-      bash ${root}/scripts/fossilize.sh build
+      bash ${fossilizeSh} build
     '';
     installPhase = ''
       export INSTALL_ROOT="$PWD/_install"
       mkdir -p "$INSTALL_ROOT"
-      bash ${root}/scripts/fossilize.sh install
+      bash ${fossilizeSh} install
       mkdir -p "$out"
       cp -a "$INSTALL_ROOT/opt/fossilize/." "$out/"
     '';
   };
 
+  wineSh = P.file (root + "/scripts/wine.sh");
   wine = pkgs.stdenvNoCC.mkDerivation {
     pname = "amphora-android-wine";
     version = "${A.wine.upstreamTag}-${builtins.substring 0 12 A.wine.rev}";
@@ -196,31 +225,33 @@ let
     nativeBuildInputs = [
       pkgs.gcc pkgs.binutils pkgs.gnumake pkgs.bison pkgs.flex pkgs.m4
       pkgs.pkg-config pkgs.python3 pkgs.perl pkgs.gettext pkgs.ccache
-      pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gawk
+      pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gawk pkgs.gnugrep pkgs.diffutils pkgs.file
     ];
     TARGET_TRIPLE = A.targetTriple;
     ANDROID_NDK_HOME = "${androidNdk}";
     LLVM_MINGW_ROOT = "${llvmMingw}";
     TARGET_SYSROOT = "${androidLibs.sysroot}";
-    HOST_FREETYPE = "${pkgs.freetype.dev}";
+    HOST_FREETYPE = "${hostFreetype}";
     WINE_PREFIX = "/opt/wine";
     AMPHORA_CCACHE = "local";
     buildPhase = ''
       ${ccacheLib.shellLib}
       amphora_ccache_init android wine
       export JOBS="$NIX_BUILD_CORES"
-      bash ${root}/scripts/wine.sh build
+      bash ${wineSh} build
       amphora_ccache_report
     '';
     installPhase = ''
       export INSTALL_ROOT="$PWD/_install"
       mkdir -p "$INSTALL_ROOT"
-      bash ${root}/scripts/wine.sh install
+      bash ${wineSh} install
       mkdir -p "$out"
       cp -a "$INSTALL_ROOT/opt/wine/." "$out/"
     '';
   };
 
+  runtimeSh = P.file (root + "/scripts/runtime.sh");
+  sysLibsTxt = P.file (root + "/scripts/android-system-libs.txt");
   runtime = pkgs.stdenvNoCC.mkDerivation {
     pname = "amphora-android-runtime";
     version = "${A.wine.upstreamTag}-${builtins.substring 0 12 A.wine.rev}";
@@ -230,7 +261,7 @@ let
     dontUseMesonConfigure = true;
     dontUseCmakeConfigure = true;
     dontUseNinjaBuild = true;
-    nativeBuildInputs = [ pkgs.python3 pkgs.gnutar pkgs.xz pkgs.coreutils pkgs.findutils pkgs.file ];
+    nativeBuildInputs = [ pkgs.python3 pkgs.gnutar pkgs.xz pkgs.coreutils pkgs.findutils pkgs.file pkgs.gnused pkgs.gawk pkgs.gnugrep ];
 
     TARGET_TRIPLE = A.targetTriple;
     ANDROID_NDK_HOME = "${androidNdk}";
@@ -252,7 +283,9 @@ let
 
     buildPhase = ''
       mkdir -p .bst/scripts "$out/artifacts"
-      cp -f ${root}/scripts/runtime.sh ${root}/scripts/android-system-libs.txt ${root}/scripts/check-arm64ec-unwind.py .bst/scripts/
+      cp -f ${runtimeSh} .bst/scripts/runtime.sh
+      cp -f ${sysLibsTxt} .bst/scripts/android-system-libs.txt
+      cp -f ${checkUnwind} .bst/scripts/check-arm64ec-unwind.py
       export OUTPUT_DIR="$out/artifacts"
       bash .bst/scripts/runtime.sh
     '';
