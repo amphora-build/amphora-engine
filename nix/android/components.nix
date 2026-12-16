@@ -229,9 +229,12 @@ let
     dontUseNinjaBuild = true;
     nativeBuildInputs = [
       pkgs.gcc pkgs.binutils pkgs.gnumake pkgs.bison pkgs.flex pkgs.m4
-      pkgs.pkg-config pkgs.python3 pkgs.perl pkgs.gettext pkgs.ccache
+      pkgs.pkg-config-unwrapped pkgs.python3 pkgs.perl pkgs.gettext pkgs.ccache
       pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gawk pkgs.gnugrep pkgs.diffutils pkgs.file
     ];
+    postPatch = ''
+      patchShebangs --build .
+    '';
     TARGET_TRIPLE = A.targetTriple;
     ANDROID_NDK_HOME = "${androidNdk}";
     LLVM_MINGW_ROOT = "${llvmMingw}";
