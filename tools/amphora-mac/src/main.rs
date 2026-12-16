@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::core::backend::GraphicsBackend;
-use crate::core::backup::{export_prefix_backup, import_prefix_backup, BackupExportMeta};
+use crate::core::backup::{
+    export_prefix_backup, import_prefix_backup_with_base, BackupExportMeta,
+};
 use crate::core::manifest::RuntimeManifest;
 use crate::core::prefix::{
     base_prefix_path, ensure_base_prefix, ensure_game_prefix, game_prefix_path,
@@ -203,7 +205,13 @@ fn cmd_save_export(work: &Path, args: &[String]) -> ExitCode {
         }
     }
 
-    let pfx = game_prefix_path(work, prefix_name);
+    let pfx = match game_prefix_path(work, prefix_name) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(2);
+        }
+    };
     let base = base_prefix_path(work);
     let tpl = if base.join("system.reg").is_file() {
         Some(base.as_path())
@@ -249,7 +257,13 @@ fn cmd_save_import(root: &Path, work: &Path, args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match import_prefix_backup(&pfx, archive) {
+    let base = base_prefix_path(work);
+    let base_opt = if base.join("drive_c/users").is_dir() {
+        Some(base.as_path())
+    } else {
+        None
+    };
+    match import_prefix_backup_with_base(&pfx, archive, base_opt) {
         Ok(res) => {
             eprintln!(
                 "==> Restored GameBackup v{} ({} files, {} B, registry={}) into prefix '{}'",

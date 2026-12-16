@@ -10,12 +10,14 @@
 //!   path traversal bounds, 50,000-file cap, 4 GiB uncompressed cap, and atomic staging swap.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::ffi::OsString;
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::core::manifest::{extract_json_string, extract_json_u32, extract_json_u64};
+use crate::core::manifest::{parse_json_object, JsonValue};
+use crate::core::prefix::repair_userdata_from_base;
 use crate::core::registry::{self, PrefixRegistrySnapshot};
 
 const MANIFEST_ENTRY: &str = "manifest.json";
@@ -653,7 +655,7 @@ fn collect_regular_files(
                 .strip_prefix(root)
                 .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?
                 .to_string_lossy()
-                .replace('\\', "/");
+                .into_owned();
             out.push((rel, path));
         }
     }
@@ -708,7 +710,9 @@ pub fn export_prefix_backup(
             fs::create_dir_all(parent)?;
         }
     }
-    let tmp_archive = archive_path.with_extension("zip.tmp");
+    let mut tmp_os = OsString::from(archive_path.as_os_str());
+    tmp_os.push(".tmp");
+    let tmp_archive = PathBuf::from(tmp_os);
     let file = fs::File::create(&tmp_archive)?;
     let mut zip = ZipWriter::new(io::BufWriter::new(file));
 
@@ -807,12 +811,27 @@ pub fn import_prefix_backup(
     prefix_dir: &Path,
     archive_path: &Path,
 ) -> io::Result<BackupImportResult> {
+    import_prefix_backup_with_base(prefix_dir, archive_path, None)
+}
+
+pub fn import_prefix_backup_with_base(
+    prefix_dir: &Path,
+    archive_path: &Path,
+    base_prefix: Option<&Path>,
+) -> io::Result<BackupImportResult> {
     let users_dir = prefix_dir.join("drive_c/users");
     let parent = users_dir.parent().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "invalid prefix users path")
     })?;
     fs::create_dir_all(parent)?;
 
+    let archive_meta = fs::metadata(archive_path)?;
+    if archive_meta.len() > MAX_RESTORE_BYTES + 128 * 1024 * 1024 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "backup archive exceeds maximum allowed size",
+        ));
+    }
     let buf = fs::read(archive_path)?;
     let entries = parse_zip_directory(&buf)?;
 
@@ -877,7 +896,11 @@ pub fn import_prefix_backup(
                 if let Some(p) = dst.parent() {
                     fs::create_dir_all(p)?;
                 }
-                fs::write(&dst, &data)?;
+                let mut f = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&dst)?;
+                f.write_all(&data)?;
                 let hash = sha256_bytes(&data);
                 files_digest.record_entry(&rel_safe, &hash);
             } else if raw_name.starts_with('/') || raw_name.contains("..") {
@@ -891,9 +914,13 @@ pub fn import_prefix_backup(
         let mtext = manifest_text.ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidData, "missing backup manifest.json")
         })?;
-        let format = extract_json_u32(&mtext, "format").ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "manifest missing 'format'")
-        })?;
+        let mobj = parse_json_object(&mtext)?;
+        let format = mobj
+            .get("format")
+            .and_then(JsonValue::as_u32)
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "manifest missing 'format'")
+            })?;
         if !(1..=FORMAT_V2).contains(&format) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -913,10 +940,16 @@ pub fn import_prefix_backup(
             Some(reg_digest.finalize_hex())
         };
 
-        let expected_count = extract_json_u64(&mtext, "fileCount");
-        let expected_bytes = extract_json_u64(&mtext, "totalBytes");
-        let expected_files_sha = extract_json_string(&mtext, "filesSha256");
-        let expected_reg_sha = extract_json_string(&mtext, "registrySha256");
+        let expected_count = mobj.get("fileCount").and_then(JsonValue::as_u64);
+        let expected_bytes = mobj.get("totalBytes").and_then(JsonValue::as_u64);
+        let expected_files_sha = mobj
+            .get("filesSha256")
+            .and_then(JsonValue::as_str)
+            .map(ToOwned::to_owned);
+        let expected_reg_sha = mobj
+            .get("registrySha256")
+            .and_then(JsonValue::as_str)
+            .map(ToOwned::to_owned);
 
         let complete = format >= 2;
         if (complete || expected_count.is_some()) && expected_count != Some(files_count as u64)
@@ -969,6 +1002,9 @@ pub fn import_prefix_backup(
 
         if files_count > 0 || !users_dir.exists() {
             swap_directory(&staging, &users_dir, stamp)?;
+            if let Some(base) = base_prefix {
+                let _ = repair_userdata_from_base(base, prefix_dir);
+            }
         } else {
             let _ = fs::remove_dir_all(&staging);
         }
@@ -1113,6 +1149,100 @@ mod tests {
             fs::read(pfx.join("drive_c/users/me/important.sav")).unwrap(),
             b"keep-me"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn golden_fixture_v2_matches_android_kotlin_digests_and_registry_bytes() {
+        let root = temp_dir("golden");
+        let tpl = root.join("tpl");
+        let pfx = root.join("pfx");
+        let dst = root.join("dst");
+        let zip_path = root.join("golden.zip");
+
+        fs::create_dir_all(tpl.join("drive_c/users/Public")).unwrap();
+        fs::create_dir_all(pfx.join("drive_c/users/steamuser/AppData/Local/Studio/Game")).unwrap();
+        fs::create_dir_all(pfx.join("drive_c/users/steamuser/Documents/My Games/Save")).unwrap();
+        fs::create_dir_all(dst.join("drive_c/users/steamuser")).unwrap();
+
+        let template_reg = "\
+WINE REGISTRY Version 2
+
+[Software\\\\Wine\\\\Mac Driver] 1700000000
+\"AllowSetGamma\"=\"N\"
+
+[Software\\\\Studio\\\\Caf\\xe9] 1700000000
+\"Flags\"=dword:0000002A
+\"Volume\"=dword:00000050
+";
+        let current_reg = "\
+WINE REGISTRY Version 2
+
+[Software\\\\Wine\\\\Mac Driver] 1700000001
+\"AllowSetGamma\"=\"Y\"
+
+[Software\\\\Studio\\\\Caf\\xe9] 1700000001
+\"Flags\"=dword:0000002a
+\"Volume\"=dword:00000064
+\"Title\"=\"\\x4e2d\\x6587\\nLine2\\t\\a\\0010\\x00e9a\"
+\"Blob\"=hex:00,01,02,03,04,05,06,07,08,09,0a,0b,0c,0d,0e,0f,10,11,12,13,14,15,\\
+  16,17,18,19,1a,1b,1c,1d,1e,1f
+
+[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion] 1700000001
+\"Hidden\"=\"nope\"
+
+[Software\\\\Microsoft\\\\Microsoft Games\\\\Halo] 1700000001
+@=\"ok\"
+";
+        fs::write(tpl.join("user.reg"), template_reg).unwrap();
+        fs::write(tpl.join("system.reg"), "WINE REGISTRY Version 2\n").unwrap();
+        fs::write(pfx.join("user.reg"), current_reg).unwrap();
+        fs::write(pfx.join("system.reg"), "WINE REGISTRY Version 2\n").unwrap();
+        fs::write(dst.join("user.reg"), template_reg).unwrap();
+        fs::write(dst.join("system.reg"), "WINE REGISTRY Version 2\n").unwrap();
+
+        fs::write(
+            pfx.join("drive_c/users/steamuser/AppData/Local/Studio/Game/config.ini"),
+            b"fps=60\nlang=zh_CN\n",
+        )
+        .unwrap();
+        fs::write(
+            pfx.join("drive_c/users/steamuser/Documents/My Games/Save/slot01.bin"),
+            b"\x00\x01\x02amphora-golden-v2\xff",
+        )
+        .unwrap();
+
+        let meta = BackupExportMeta {
+            game_title: "Golden Game".into(),
+            exe_name: "Game.exe".into(),
+            prefix_id: "golden".into(),
+            settings: BTreeMap::new(),
+        };
+        let exp = export_prefix_backup(&pfx, Some(&tpl), &meta, &zip_path).unwrap();
+        assert_eq!(exp.files, 2);
+        assert!(exp.has_registry);
+
+        let raw = fs::read(&zip_path).unwrap();
+        let entries = parse_zip_directory(&raw).unwrap();
+        let manifest_entry = entries.iter().find(|e| e.name == "manifest.json").unwrap();
+        let manifest_str =
+            String::from_utf8(read_zip_entry(&raw, manifest_entry, MAX_MANIFEST_BYTES).unwrap())
+                .unwrap();
+        let mobj = parse_json_object(&manifest_str).unwrap();
+        assert_eq!(
+            mobj.get("filesSha256").and_then(JsonValue::as_str),
+            Some("d398d257e41b5951a553675a064956b2758b21bb2dc3933f5452fb25f71a9976")
+        );
+        assert_eq!(
+            mobj.get("registrySha256").and_then(JsonValue::as_str),
+            Some("1f53f2139c340c70661bcaf4a19783288de8166a5b701c9f91a92c56964ee526")
+        );
+
+        let imp = import_prefix_backup_with_base(&dst, &zip_path, Some(&tpl)).unwrap();
+        assert_eq!(imp.files, 2);
+        assert!(imp.has_registry);
+        assert!(dst.join("drive_c/users/Public").is_dir());
+
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -8,8 +8,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::core::backend::{resolve_backend_env, sync_prefix_backend, GraphicsBackend};
-use crate::core::prefix::ensure_game_prefix;
+use crate::core::backend::{
+    resolve_auto_backend, resolve_backend_env, sync_prefix_backend, GraphicsBackend,
+};
+use crate::core::prefix::{ensure_game_prefix, WINE_USER};
 
 const EVFILT_PROC: i16 = -5;
 const EV_ADD: u16 = 0x0001;
@@ -74,18 +76,45 @@ pub struct LaunchPlan {
     pub wine_bin: PathBuf,
     pub wineserver_bin: PathBuf,
     pub prefix_dir: PathBuf,
+    pub backend: GraphicsBackend,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
 }
 
+fn resolve_target_exe_path(prefix_dir: &Path, exe_arg: Option<&str>) -> Option<PathBuf> {
+    let raw = exe_arg?;
+    let direct = PathBuf::from(raw);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let norm = raw.replace('\\', "/");
+    if let Some(rest) = norm.strip_prefix("C:/").or_else(|| norm.strip_prefix("c:/")) {
+        let p = prefix_dir.join("drive_c").join(rest);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(rest) = norm.strip_prefix("Z:/").or_else(|| norm.strip_prefix("z:/")) {
+        let p = PathBuf::from("/").join(rest);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
 pub fn prepare_launch(req: &LaunchRequest) -> io::Result<LaunchPlan> {
     let real_rt = fs::canonicalize(&req.runtime_dir).unwrap_or_else(|_| req.runtime_dir.clone());
-    let backend_env = resolve_backend_env(&real_rt, req.backend)?;
     let prefix_dir = ensure_game_prefix(&req.work_dir, &real_rt, &req.prefix_name)?;
-    sync_prefix_backend(&real_rt, &prefix_dir, req.backend)?;
+    let target_exe = resolve_target_exe_path(&prefix_dir, req.exe_and_args.first().map(String::as_str));
+    let effective_backend = resolve_auto_backend(&real_rt, req.backend, target_exe.as_deref());
+    let backend_env = resolve_backend_env(&real_rt, effective_backend)?;
+    sync_prefix_backend(&real_rt, &prefix_dir, effective_backend)?;
 
     let mut env_map = BTreeMap::new();
     env_map.insert("WINEPREFIX".into(), prefix_dir.to_string_lossy().into_owned());
+    env_map.insert("USER".into(), WINE_USER.into());
+    env_map.insert("WINEUSERNAME".into(), WINE_USER.into());
     env_map.insert(
         "WINEDEBUG".into(),
         env::var("WINEDEBUG").unwrap_or_else(|_| "-all".into()),
@@ -147,6 +176,7 @@ pub fn prepare_launch(req: &LaunchRequest) -> io::Result<LaunchPlan> {
         wine_bin: real_rt.join("bin/wine"),
         wineserver_bin: real_rt.join("bin/wineserver"),
         prefix_dir,
+        backend: effective_backend,
         args: req.exe_and_args.clone(),
         env: env_map,
     })
@@ -156,6 +186,8 @@ pub fn execute_launch(plan: &LaunchPlan) -> io::Result<i32> {
     let _ = Command::new(&plan.wineserver_bin)
         .arg("-p15")
         .env("WINEPREFIX", &plan.prefix_dir)
+        .env("USER", WINE_USER)
+        .env("WINEUSERNAME", WINE_USER)
         .env(
             "AMPHORA_DARWIN_SYNC",
             plan.env

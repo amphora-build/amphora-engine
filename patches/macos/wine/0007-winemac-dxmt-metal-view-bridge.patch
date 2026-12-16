@@ -95,7 +95,7 @@
      - (void) addCALayerHostViewWithContextId:(CAContextID)contextId
      {
          if (!_caLayerHosts)
-@@ -3678,9 +3707,46 @@
+@@ -3678,9 +3707,47 @@
      OnMainThread(^{
          [view removeFromSuperview];
          [view release];
@@ -106,6 +106,7 @@
 +{
 +    __block WineMetalView *metalView = nil;
 +
++    if (!view) return nil;
 +    OnMainThread(^{
 +        metalView = [view createExternalMetalViewWithDevice:device];
 +    });
@@ -172,7 +173,7 @@
  
      destroy_cocoa_window(data);
  
-@@ -2183,3 +2193,122 @@
+@@ -2183,3 +2193,123 @@
      pthread_mutex_init(&win_data_mutex, &attr);
      pthread_mutexattr_destroy(&attr);
  }
@@ -240,12 +241,13 @@
 +        }
 +    }
 +
-+    if (!data || !data->client_view)
-+    {
-+        if (data) release_win_data(data);
++    if (!data)
 +        return NULL;
-+    }
 +
++    /* DXMT/Mullion do not null-check get_win_data before loading client_cocoa_view
++     * at offset 0x18, but they do null-check macdrv_view_create_metal_view and then
++     * call release_win_data. Return a valid shim with NULL client_cocoa_view when
++     * client_view is unavailable so the caller degrades gracefully without SIGSEGV. */
 +    shim = calloc(1, sizeof(*shim));
 +    if (!shim)
 +    {
