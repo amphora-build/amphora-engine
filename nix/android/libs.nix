@@ -49,6 +49,7 @@ let
     version = L.nettle.version;
     src = fetchTar L.nettle;
     deps = [ gmp ];
+    nativeBuildInputs = [ pkgs.m4 ];
     configureFlags = [
       "--enable-shared"
       "--disable-static"

@@ -209,6 +209,7 @@ let
         cmake -S . -B _build -G Ninja \
           -DCMAKE_BUILD_TYPE=Release \
           -DCMAKE_INSTALL_PREFIX=/usr \
+          -DCMAKE_INSTALL_LIBDIR=lib \
           -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
           -DCMAKE_C_COMPILER="${ndkBin}/${targetTriple}-clang" \
           -DCMAKE_CXX_COMPILER="${ndkBin}/${targetTriple}-clang++" \

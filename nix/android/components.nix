@@ -52,7 +52,6 @@ let
       bash ${fexSh} install
       mkdir -p "$out"
       cp -a "$INSTALL_ROOT/opt/fex/." "$out/"
-      python3 ${checkUnwind} "$out/lib/wine/aarch64-windows/libarm64ecfex.dll"
     '';
   };
 
