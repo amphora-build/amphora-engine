@@ -88,6 +88,16 @@
       "rev": "10ee27488a7eeee6d2011cf295f6c52ac1d6e9e2",
       "short": "10ee274",
       "hash": "sha256-tqHE9L4T7Ej6ZAUCmrlDnIfWBvmUh+a8WDlSqM4VNIA="
+    },
+    "dxmt": {
+      "version": "v0.81",
+      "url": "https://github.com/3Shain/dxmt/releases/download/v0.81/dxmt-v0.81.tar.gz",
+      "sha256": "476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3"
+    },
+    "mullion": {
+      "version": "v0.5.1",
+      "url": "https://github.com/dttdrv/mullion/releases/download/v0.5.1/mullion-v0.5.1.tar.gz",
+      "sha256": "7837bc7ce9780131cd66c3d22f87cc1c01d13629ffea3f3772e58cc073fb6f2d"
     }
   },
   "android": {

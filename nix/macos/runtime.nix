@@ -5,7 +5,7 @@
 # `/opt/homebrew` references), enforces `check-macho-hygiene.py` and
 # `check-arm64ec-unwind.py`, and emits a reproducible `.tar.xz` + `.sha256` +
 # `runtime.env` ready for GitHub Release & `amphora-cache`.
-{ pkgs, pins, root, wine, fex, kosmickrisp, dxvk, vkd3dProton, fonts, fossilize }:
+{ pkgs, pins, root, wine, fex, kosmickrisp, dxvk, vkd3dProton, dxmt, mullion, fonts, fossilize }:
 let
   P = import ../lib/path.nix;
   relocateMacho = P.file (root + "/ci/nix/relocate-macho.py");
@@ -71,16 +71,51 @@ EOF
     cp -a ${dxvk}/lib/wine/dxvk/. "$STAGE/lib/wine/dxvk/"
     cp -a ${vkd3dProton}/lib/wine/vkd3d-proton/. "$STAGE/lib/wine/vkd3d-proton/"
 
-    echo "==> Staging shared Liberation + Noto CJK fonts (both share/fonts and share/wine/fonts)"
+    echo "==> Staging Direct-Metal sidecars (DXMT ${pins.macos.dxmt.version} + Mullion ${pins.macos.mullion.version})"
+    mkdir -p "$STAGE/lib/wine/dxmt" "$STAGE/lib/wine/mullion"
+    cp -a ${dxmt}/lib/wine/dxmt/. "$STAGE/lib/wine/dxmt/"
+    cp -a ${mullion}/lib/wine/mullion/. "$STAGE/lib/wine/mullion/"
+
+    echo "==> Staging shared Liberation + Noto CJK fonts (symlinked into share/wine/fonts)"
     mkdir -p "$STAGE/share/wine/fonts"
     cp -a ${fonts}/share/fonts/. "$STAGE/share/fonts/"
-    cp -a ${fonts}/share/fonts/. "$STAGE/share/wine/fonts/"
+    for f in "$STAGE"/share/fonts/*; do
+      [ -f "$f" ] || continue
+      ln -sfn "../../fonts/$(basename "$f")" "$STAGE/share/wine/fonts/$(basename "$f")"
+    done
 
-    echo "==> Staging GStreamer 1.0 plugins (incl. applemedia VideoToolbox + gst-libav)"
+    echo "==> Staging curated GStreamer 1.0 plugins (Android parity + macOS applemedia VideoToolbox + gst-libav)"
     mkdir -p "$STAGE/lib/gstreamer-1.0"
-    for pkg in ${pkgs.gst_all_1.gstreamer} ${pkgs.gst_all_1.gst-plugins-base} ${pkgs.gst_all_1.gst-plugins-good} ${pkgs.gst_all_1.gst-plugins-bad} ${pkgs.gst_all_1.gst-plugins-ugly} ${pkgs.gst_all_1.gst-libav}; do
-      if [ -d "$pkg/lib/gstreamer-1.0" ]; then
-        find "$pkg/lib/gstreamer-1.0" -maxdepth 1 \( -name '*.dylib' -o -name '*.so' \) -exec cp -fL {} "$STAGE/lib/gstreamer-1.0/" \;
+    GST_PKG_DIRS=(
+      "${pkgs.lib.getLib pkgs.gst_all_1.gstreamer}/lib/gstreamer-1.0"
+      "${pkgs.lib.getLib pkgs.gst_all_1.gst-plugins-base}/lib/gstreamer-1.0"
+      "${pkgs.lib.getLib pkgs.gst_all_1.gst-plugins-good}/lib/gstreamer-1.0"
+      "${pkgs.lib.getLib pkgs.gst_all_1.gst-plugins-bad}/lib/gstreamer-1.0"
+      "${pkgs.lib.getLib pkgs.gst_all_1.gst-plugins-ugly}/lib/gstreamer-1.0"
+      "${pkgs.lib.getLib pkgs.gst_all_1.gst-libav}/lib/gstreamer-1.0"
+    )
+    GST_PLUGINS=(
+      coreelements
+      adder app audioconvert audioresample ogg pbtypes playback typefindfunctions videoconvertscale opengl
+      audioparsers autodetect avi deinterlace id3demux apetag isomp4 matroska mpg123 videofilter wavparse
+      applemedia audiobuffersplit mpegtsdemux videoparsersbad
+      asf
+      libav
+    )
+    for plug in "''${GST_PLUGINS[@]}"; do
+      found=""
+      for d in "''${GST_PKG_DIRS[@]}"; do
+        for ext in dylib so; do
+          if [ -e "$d/libgst$plug.$ext" ]; then
+            cp -fL "$d/libgst$plug.$ext" "$STAGE/lib/gstreamer-1.0/libgst$plug.$ext"
+            found="$d/libgst$plug.$ext"
+            break 2
+          fi
+        done
+      done
+      if [ -z "$found" ]; then
+        echo "ERROR: required GStreamer plugin libgst$plug not found in nixpkgs" >&2
+        exit 1
       fi
     done
 
@@ -114,10 +149,12 @@ EOF
 }
 EOF
 
-    # Drop headers / manpages / static archives not needed at runtime.
+    # Drop headers / manpages / static archives / PE import libs not needed at runtime.
     rm -rf "$STAGE/include" "$STAGE/share/man" "$STAGE/lib/pkgconfig"
+    find "$STAGE/lib/wine" -type f \( -name '*.a' -o -name '*.def' \) -delete
 
     echo "==> De-Nixifying & relocating all Mach-O binaries to @rpath"
+    chmod -R u+w "$STAGE"
     python3 ${relocateMacho} "$STAGE" --identity -
 
     # Ensure fossilize-replay can dlopen bundled libvulkan.1.dylib via volkInitialize()
@@ -149,6 +186,8 @@ EOF
   "kosmickrisp": { "commit": "${pins.macos.mesa.rev}" },
   "dxvk": { "version": "${pins.common.dxvk.describe}", "commit": "${pins.common.dxvk.rev}" },
   "vkd3dProton": { "version": "${pins.common.vkd3dProton.describe}", "commit": "${pins.common.vkd3dProton.rev}" },
+  "dxmt": { "version": "${pins.macos.dxmt.version}" },
+  "mullion": { "version": "${pins.macos.mullion.version}" },
   "files": $FILES,
   "bytes": $BYTES
 }
@@ -182,6 +221,8 @@ WINE_COMMIT=${pins.macos.wine.rev}
 FEX_VERSION=FEX-${pins.macos.fex.version}-g${fexShort}
 DXVK_VERSION=${pins.common.dxvk.describe}
 VKD3D_VERSION=${pins.common.vkd3dProton.describe}
+DXMT_VERSION=${pins.macos.dxmt.version}
+MULLION_VERSION=${pins.macos.mullion.version}
 MESA_VERSION=main-${mesaShort}
 EOF
   '';

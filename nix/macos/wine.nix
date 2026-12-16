@@ -13,7 +13,7 @@ let
     pkgs.freetype
     pkgs.gnutls
     pkgs.sdl2-compat
-    pkgs.ffmpeg
+    pkgs.ffmpeg-headless
     pkgs.glib
     gstPkgs.gstreamer
     gstPkgs.gst-plugins-base
@@ -38,6 +38,7 @@ pkgs.stdenvNoCC.mkDerivation {
     (patchDir + "/0002-suspend-in-dyld.patch")
     (patchDir + "/0003-ime-ascii-layout.patch")
     (patchDir + "/0004-darwin-inproc-sync-fsync-wtab.patch")
+    (patchDir + "/0005-cjk-font-replacements.patch")
   ];
 
   nativeBuildInputs = [

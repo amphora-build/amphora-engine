@@ -59,10 +59,18 @@
             inherit pkgs pins root macosLib;
             fossilizeSrc = sources.fossilize;
           };
+          metalBackends = import ./nix/macos/metal-backends.nix {
+            inherit pkgs pins;
+          };
+          amphoraMac = import ./nix/macos/cli.nix {
+            inherit pkgs root;
+          };
           runtime = import ./nix/macos/runtime.nix {
             inherit pkgs pins root wine fex kosmickrisp fossilize;
             dxvk = common.dxvk;
             vkd3dProton = common.vkd3d-proton;
+            dxmt = metalBackends.dxmt;
+            mullion = metalBackends.mullion;
             fonts = common.fonts;
           };
         in
@@ -74,6 +82,9 @@
             macos-fex = fex;
             macos-kosmickrisp = kosmickrisp;
             macos-fossilize = fossilize;
+            macos-dxmt = metalBackends.dxmt;
+            macos-mullion = metalBackends.mullion;
+            amphora-mac = amphoraMac;
             macos-llvm-mingw = llvmMingw;
             fonts = common.fonts;
             dxvk = common.dxvk;
