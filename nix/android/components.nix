@@ -243,6 +243,7 @@ let
     WINE_PREFIX = "/opt/wine";
     AMPHORA_CCACHE = "local";
     buildPhase = ''
+      export HOME="$TMPDIR"
       ${ccacheLib.shellLib}
       amphora_ccache_init android wine
       export JOBS="$NIX_BUILD_CORES"
