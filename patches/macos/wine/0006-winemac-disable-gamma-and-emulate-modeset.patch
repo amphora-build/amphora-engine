@@ -1,0 +1,25 @@
+--- a/dlls/winemac.drv/macdrv_main.c	2026-12-16 12:49:41
++++ b/dlls/winemac.drv/macdrv_main.c	2026-12-16 12:49:41
+@@ -40,7 +40,7 @@
+ int topmost_float_inactive = TOPMOST_FLOAT_INACTIVE_NONFULLSCREEN;
+ bool capture_displays_for_fullscreen = false;
+ bool allow_vsync = true;
+-bool allow_set_gamma = true;
++bool allow_set_gamma = false;
+ bool left_option_is_alt = false;
+ bool right_option_is_alt = false;
+ bool left_command_is_ctrl = false;
+--- a/dlls/win32u/sysparams.c	2026-12-16 12:49:41
++++ b/dlls/win32u/sysparams.c	2026-12-16 12:49:41
+@@ -165,7 +165,11 @@
+ static UINT64 monitor_update_serial;
+ static pthread_mutex_t display_lock = PTHREAD_MUTEX_INITIALIZER;
+ 
++#ifdef __APPLE__
++BOOL emulate_modeset = TRUE;
++#else
+ BOOL emulate_modeset = FALSE;
++#endif
+ BOOL decorated_mode = TRUE;
+ BOOL use_egl = TRUE;
+ UINT64 thunk_lock_callback = 0;

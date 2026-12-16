@@ -219,7 +219,7 @@ install_tree() {
     }
   done
 
-  script_hash="$( ( cat "$0"; find "$SRC/.bst/patches" -type f -name '*.patch' | LC_ALL=C sort | xargs cat ) | sha256sum | cut -c1-8 )"
+  script_hash="$( ( cat "$0"; find "${PATCHES_DIR:-$SRC/.bst/patches}" -type f -name '*.patch' | LC_ALL=C sort | xargs cat ) | sha256sum | cut -c1-8 )"
   printf 'MESA_WGL_VERSION=%s\nMESA_WGL_SCRIPT=%s\n' "$MESA_VERSION" "$script_hash" > "$root/amphora-mesa-wgl.env"
 }
 

@@ -39,6 +39,9 @@ pkgs.stdenvNoCC.mkDerivation {
     (patchDir + "/0003-ime-ascii-layout.patch")
     (patchDir + "/0004-darwin-inproc-sync-fsync-wtab.patch")
     (patchDir + "/0005-cjk-font-replacements.patch")
+    (patchDir + "/0006-winemac-disable-gamma-and-emulate-modeset.patch")
+    (patchDir + "/0007-winemac-dxmt-metal-view-bridge.patch")
+    (patchDir + "/0008-ntdll-amphora-dll-prepend.patch")
   ];
 
   nativeBuildInputs = [

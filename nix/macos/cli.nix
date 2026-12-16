@@ -10,9 +10,17 @@ pkgs.stdenv.mkDerivation {
   src = cliSrc;
 
   nativeBuildInputs = [ pkgs.rustc ];
+  buildInputs = [ pkgs.zlib ];
+
+  doCheck = true;
 
   buildPhase = ''
-    rustc -O --edition 2021 -o amphora-mac src/main.rs
+    rustc -O --edition 2021 -L "${pkgs.zlib}/lib" -l z -o amphora-mac src/main.rs
+  '';
+
+  checkPhase = ''
+    rustc --test -O --edition 2021 -L "${pkgs.zlib}/lib" -l z -o amphora-mac-tests src/main.rs
+    ./amphora-mac-tests
   '';
 
   installPhase = ''

@@ -99,7 +99,7 @@ install_tree() {
   test -f "$so" || { echo "missing from the Mesa install: lib/libvulkan_freedreno.so" >&2; exit 1; }
   find "$root" -mindepth 1 ! -path "$root/lib" ! -path "$so" -delete
   # The patches the element applied, by content: part of what the runtime is named after.
-  patches="$(find "$SRC/.bst/patches" -type f -name '*.patch' | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-8)"
+  patches="$(find "${PATCHES_DIR:-$SRC/.bst/patches}" -type f -name '*.patch' | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-8)"
   printf 'MESA_VERSION=%s\nMESA_PATCHES=%s\n' "$MESA_VERSION" "$patches" > "$root/amphora-turnip.env"
 
   # What Wine's Android driver looks up.

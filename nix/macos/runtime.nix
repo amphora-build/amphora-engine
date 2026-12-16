@@ -45,11 +45,39 @@ pkgs.stdenvNoCC.mkDerivation {
     WIN_LIB="$STAGE/lib/wine/aarch64-windows"
     mkdir -p "$UNIX_LIB" "$WIN_LIB" "$STAGE/lib" "$STAGE/share/fonts"
 
-    echo "==> Staging FEX ${pins.macos.fex.version} (PE + Darwin hardware-TSO UnixLib)"
+    echo "==> Staging FEX ${pins.macos.fex.version} (PE + Darwin hardware-TSO UnixLib + Proton Config.json)"
     cp -f ${fex}/lib/wine/aarch64-windows/libarm64ecfex.dll "$WIN_LIB/"
     cp -f ${fex}/lib/wine/aarch64-windows/libwow64fex.dll "$WIN_LIB/"
     cp -f ${fex}/lib/wine/aarch64-unix/libarm64ecfex.so "$UNIX_LIB/"
     cp -f ${fex}/lib/wine/aarch64-unix/libwow64fex.so "$UNIX_LIB/"
+    mkdir -p "$STAGE/share/fex-emu"
+    cat > "$STAGE/share/fex-emu/Config.json" <<'EOF'
+{
+    "Config": {
+        "ProfileStats": "0",
+        "X87ReducedPrecision": "1",
+        "TSOEnabled": "1",
+        "VectorTSOEnabled": "0",
+        "MemcpySetTSOEnabled": "0",
+        "HalfBarrierTSOEnabled": "1",
+        "MaxInst": "500",
+        "Multiblock": "1"
+    },
+    "AppOverrides": {
+        "*.tmp": { "X87ReducedPrecision": "0" },
+        "*.TMP": { "X87ReducedPrecision": "0" },
+        "setup*.exe": { "X87ReducedPrecision": "0" },
+        "Setup*.exe": { "X87ReducedPrecision": "0" },
+        "SETUP*.EXE": { "X87ReducedPrecision": "0" },
+        "unins*.exe": { "X87ReducedPrecision": "0" },
+        "Unins*.exe": { "X87ReducedPrecision": "0" },
+        "UNINS*.EXE": { "X87ReducedPrecision": "0" },
+        "*install*.exe": { "X87ReducedPrecision": "0" },
+        "*Install*.exe": { "X87ReducedPrecision": "0" },
+        "*INSTALL*.EXE": { "X87ReducedPrecision": "0" }
+    }
+}
+EOF
 
     echo "==> Staging Mesa KosmicKrisp (${mesaShort})"
     cp -f ${kosmickrisp}/lib/libvulkan_kosmickrisp.dylib "$STAGE/lib/"
@@ -173,6 +201,11 @@ EOF
       "$STAGE"/lib/wine/dxvk/aarch64-windows/*.dll \
       "$STAGE"/lib/wine/vkd3d-proton/aarch64-windows/*.dll
 
+    dll_names() {
+      find "$1/aarch64-windows" -maxdepth 1 -name '*.dll' -exec basename {} .dll \; | LC_ALL=C sort |
+        sed 's/.*/"&"/' | paste -sd, - | sed 's/,/, /g'
+    }
+
     FILES="$(find "$STAGE" -type f -o -type l | wc -l | tr -d ' ')"
     BYTES="$(python3 -c 'import os,sys; print(sum(os.lstat(os.path.join(r,f)).st_size for r,_,fs in os.walk(sys.argv[1]) for f in fs))' "$STAGE")"
 
@@ -181,17 +214,62 @@ EOF
   "format": 2,
   "target": "macos-arm64-darwin",
   "name": "${runtimeName}",
-  "wine": { "tag": "${pins.macos.wine.tag}", "commit": "${pins.macos.wine.rev}" },
-  "fex": { "version": "${pins.macos.fex.version}", "commit": "${pins.macos.fex.rev}" },
-  "kosmickrisp": { "commit": "${pins.macos.mesa.rev}" },
-  "dxvk": { "version": "${pins.common.dxvk.describe}", "commit": "${pins.common.dxvk.rev}" },
-  "vkd3dProton": { "version": "${pins.common.vkd3dProton.describe}", "commit": "${pins.common.vkd3dProton.rev}" },
-  "dxmt": { "version": "${pins.macos.dxmt.version}" },
-  "mullion": { "version": "${pins.macos.mullion.version}" },
+  "abi": "arm64",
+  "minOs": "${pins.macos.deploymentTarget}",
+  "wine": {
+    "version": "${pins.macos.wine.tag}",
+    "tag": "${pins.macos.wine.tag}",
+    "commit": "${pins.macos.wine.rev}",
+    "archs": ["aarch64", "arm64ec", "i386"]
+  },
+  "fex": {
+    "version": "FEX-${pins.macos.fex.version}-g${fexShort}",
+    "commit": "${pins.macos.fex.rev}",
+    "configDir": "share/fex-emu"
+  },
+  "dxvk": {
+    "version": "${pins.common.dxvk.describe}",
+    "commit": "${pins.common.dxvk.rev}",
+    "dir": "lib/wine/dxvk",
+    "dlls": [$(dll_names "$STAGE/lib/wine/dxvk")]
+  },
+  "vkd3d": {
+    "version": "${pins.common.vkd3dProton.describe}",
+    "commit": "${pins.common.vkd3dProton.rev}",
+    "dir": "lib/wine/vkd3d-proton",
+    "dlls": [$(dll_names "$STAGE/lib/wine/vkd3d-proton")]
+  },
+  "kosmickrisp": {
+    "commit": "${pins.macos.mesa.rev}",
+    "vulkanDriver": "lib/libvulkan_kosmickrisp.dylib",
+    "icd": "lib/wine/aarch64-unix/wine.app/Contents/Resources/vulkan/icd.d/kosmickrisp_icd.json"
+  },
+  "dxmt": {
+    "version": "${pins.macos.dxmt.version}",
+    "dir": "lib/wine/dxmt",
+    "dlls": [$(dll_names "$STAGE/lib/wine/dxmt")]
+  },
+  "mullion": {
+    "version": "${pins.macos.mullion.version}",
+    "dir": "lib/wine/mullion",
+    "dlls": [$(dll_names "$STAGE/lib/wine/mullion")]
+  },
+  "media": {
+    "pluginDir": "lib/gstreamer-1.0"
+  },
+  "fossilize": {
+    "commit": "${pins.common.fossilize.rev}",
+    "layer": "lib/libVkLayer_fossilize.dylib",
+    "replayer": "bin/fossilize-replay"
+  },
+  "loader": "bin/wine",
+  "server": "bin/wineserver",
+  "libraryPath": ["lib"],
   "files": $FILES,
   "bytes": $BYTES
 }
 EOF
+    python3 -m json.tool "$STAGE/amphora-runtime.json" >/dev/null
   '';
 
   installPhase = ''

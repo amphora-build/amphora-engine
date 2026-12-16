@@ -161,6 +161,8 @@
             android-wrapper = android.wrapper;
             android-mesa-wgl = android.mesaWgl;
             android-fossilize = android.fossilize;
+            android-llvm = android.llvm;
+            android-lavapipe = android.lavapipe;
             android-sysroot = androidLibs.sysroot;
             android-ndk = androidNdk;
             android-llvm-mingw = llvmMingw;

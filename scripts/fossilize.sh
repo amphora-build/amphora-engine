@@ -53,7 +53,7 @@ install_tree() {
   cp "$layer" "$root/lib/libVkLayer_fossilize.so"
   cp "$replayer" "$root/bin/fossilize-replay"
 
-  patches="$(find "$SRC/.bst/patches" -type f -name '*.patch' | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-8)"
+  patches="$(find "${PATCHES_DIR:-$SRC/.bst/patches}" -type f -name '*.patch' | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-8)"
   printf 'FOSSILIZE_COMMIT=%s\nFOSSILIZE_PATCHES=%s\n' "$FOSSILIZE_COMMIT" "$patches" > "$root/amphora-fossilize.env"
 
   # Layer must export Android Vulkan layer entry points for wineandroid.drv chaining.

@@ -46,9 +46,8 @@ let
     FEX_PREFIX = "/opt/fex";
     FEX_COMMIT = A.fex.rev;
     FEX_DESCRIBE = A.fex.describe;
+    PATCHES_DIR = "${fexPatchDir}";
     buildPhase = ''
-      mkdir -p .bst/patches
-      cp -f ${fexPatchDir}/*.patch .bst/patches/
       export JOBS="$NIX_BUILD_CORES"
       bash ${fexSh} build
     '';
@@ -95,9 +94,8 @@ let
     HOST_CC = "${pkgs.gcc}/bin/gcc";
     MESA_VERSION = A.mesa.version;
     TURNIP_PREFIX = "/opt/turnip";
+    PATCHES_DIR = "${turnipPatchDir}";
     buildPhase = ''
-      mkdir -p .bst/patches
-      cp -f ${turnipPatchDir}/*.patch .bst/patches/
       export JOBS="$NIX_BUILD_CORES"
       bash ${turnipSh} build
     '';
@@ -171,9 +169,8 @@ let
     HOST_CC = "${pkgs.gcc}/bin/gcc";
     MESA_VERSION = A.mesa.version;
     WGL_PREFIX = "/opt/mesa-wgl";
+    PATCHES_DIR = "${wglPatchDir}";
     buildPhase = ''
-      mkdir -p .bst/patches
-      cp -f ${wglPatchDir}/*.patch .bst/patches/
       export PATH="${pkgs.glslang}/bin:${llvmMingw}/bin:$PATH"
       export JOBS="$NIX_BUILD_CORES"
       bash ${wglSh} build
@@ -208,9 +205,8 @@ let
     ANDROID_NDK_HOME = "${androidNdk}";
     FOSSILIZE_COMMIT = pins.common.fossilize.rev;
     FOSSILIZE_PREFIX = "/opt/fossilize";
+    PATCHES_DIR = "${fossilizePatchDir}";
     buildPhase = ''
-      mkdir -p .bst/patches
-      cp -f ${fossilizePatchDir}/*.patch .bst/patches/
       export JOBS="$NIX_BUILD_CORES"
       bash ${fossilizeSh} build
     '';
@@ -296,18 +292,102 @@ let
     WINE_UPSTREAM_TAG = A.wine.upstreamTag;
     GSTREAMER_VERSION = A.libs.gstreamer.version;
     FFMPEG_VERSION = A.libs.ffmpeg.version;
+    CHECK_UNWIND_PY = "${checkUnwind}";
+    ANDROID_SYSTEM_LIBS_TXT = "${sysLibsTxt}";
 
     buildPhase = ''
-      mkdir -p .bst/scripts "$out/artifacts"
-      cp -f ${runtimeSh} .bst/scripts/runtime.sh
-      cp -f ${sysLibsTxt} .bst/scripts/android-system-libs.txt
-      cp -f ${checkUnwind} .bst/scripts/check-arm64ec-unwind.py
+      mkdir -p "$out/artifacts"
       export OUTPUT_DIR="$out/artifacts"
-      bash .bst/scripts/runtime.sh
+      bash ${runtimeSh}
     '';
     installPhase = ''true'';
   };
+
+  llvmSpec = A.libs.llvm;
+  llvmSrcTar = pkgs.fetchurl { url = llvmSpec.srcUrl; sha256 = llvmSpec.srcSha256; };
+  llvmCmakeTar = pkgs.fetchurl { url = llvmSpec.cmakeUrl; sha256 = llvmSpec.cmakeSha256; };
+  llvmThirdPartyTar = pkgs.fetchurl { url = llvmSpec.thirdPartyUrl; sha256 = llvmSpec.thirdPartySha256; };
+  llvmSh = P.file (root + "/scripts/llvm.sh");
+  llvm = pkgs.stdenvNoCC.mkDerivation {
+    pname = "amphora-android-llvm";
+    version = llvmSpec.version;
+    dontUnpack = true;
+    dontFixup = true;
+    dontStrip = true;
+    dontUseCmakeConfigure = true;
+    dontUseNinjaBuild = true;
+    nativeBuildInputs = [
+      pkgs.cmake pkgs.ninja pkgs.python3 pkgs.gcc pkgs.binutils
+      pkgs.gnutar pkgs.xz pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gawk pkgs.gnugrep
+    ];
+    TARGET_TRIPLE = A.targetTriple;
+    ANDROID_NDK_HOME = "${androidNdk}";
+    LLVM_PREFIX = "/opt/android-llvm";
+    HOST_CC = "${pkgs.gcc}/bin/gcc";
+    HOST_CXX = "${pkgs.gcc}/bin/g++";
+    unpackPhase = ''
+      mkdir -p llvm cmake third-party
+      tar -xf ${llvmSrcTar} -C llvm --strip-components=1
+      tar -xf ${llvmCmakeTar} -C cmake --strip-components=1
+      tar -xf ${llvmThirdPartyTar} -C third-party --strip-components=1
+    '';
+    buildPhase = ''
+      export JOBS="$NIX_BUILD_CORES"
+      bash ${llvmSh} build
+    '';
+    installPhase = ''
+      export INSTALL_ROOT="$PWD/_install"
+      mkdir -p "$INSTALL_ROOT"
+      bash ${llvmSh} install
+      mkdir -p "$out"
+      cp -a "$INSTALL_ROOT/opt/android-llvm/." "$out/"
+    '';
+  };
+
+  lavapipePatchDir = P.dir "patches-android-lavapipe" (root + "/patches/android/mesa-lavapipe");
+  lavapipeSh = P.file (root + "/scripts/lavapipe.sh");
+  lavapipeSysroot = androidLib.mkAndroidSysroot "lavapipe-libdrm" [ androidLibs.libdrm ];
+  lavapipe = pkgs.stdenvNoCC.mkDerivation {
+    pname = "amphora-android-lavapipe";
+    version = A.mesa.version;
+    src = mesaTar;
+    dontFixup = true;
+    dontStrip = true;
+    dontUseMesonConfigure = true;
+    dontUseCmakeConfigure = true;
+    dontUseNinjaBuild = true;
+    nativeBuildInputs = [
+      pkgs.meson pkgs.ninja pkgs.bison pkgs.flex pkgs.pkg-config pyMesa pkgs.glslang
+      pkgs.gcc pkgs.binutils pkgs.patchelf
+      pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gawk pkgs.gnugrep
+    ];
+    patches = [
+      (lavapipePatchDir + "/lavapipe-anb-alias-layout.patch")
+      (lavapipePatchDir + "/llvmpipe-dmabuf-tail-pad.patch")
+    ];
+    postPatch = ''
+      patchShebangs --build .
+    '';
+    TARGET_TRIPLE = A.targetTriple;
+    ANDROID_NDK_HOME = "${androidNdk}";
+    GLSLANG_ROOT = "${pkgs.glslang}";
+    ANDROID_SYSROOT = "${lavapipeSysroot}";
+    ANDROID_LLVM_ROOT = "${llvm}";
+    MESA_VERSION = A.mesa.version;
+    LVP_PREFIX = "/opt/lavapipe";
+    buildPhase = ''
+      export JOBS="$NIX_BUILD_CORES"
+      bash ${lavapipeSh} build
+    '';
+    installPhase = ''
+      export INSTALL_ROOT="$PWD/_install"
+      mkdir -p "$INSTALL_ROOT"
+      bash ${lavapipeSh} install
+      mkdir -p "$out"
+      cp -a "$INSTALL_ROOT/opt/lavapipe/." "$out/"
+    '';
+  };
 in
 {
-  inherit fex turnip wrapper mesaWgl fossilize wine runtime;
+  inherit fex turnip wrapper mesaWgl fossilize wine runtime llvm lavapipe;
 }

@@ -43,11 +43,10 @@ pkgs.stdenvNoCC.mkDerivation {
   VKD3D_COMMIT = spec.rev;
   VKD3D_BUILD = spec.build;
   VKD3D_DESCRIBE = spec.describe;
+  PATCHES_DIR = "${patchDir}";
 
   preBuild = ''
     export PATH="${pkgs.glslang}/bin:${llvmMingw}/bin:$PATH"
-    mkdir -p .bst/patches
-    cp -f ${patchDir}/*.patch .bst/patches/
     export JOBS="$NIX_BUILD_CORES"
   '';
 

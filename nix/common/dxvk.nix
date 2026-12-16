@@ -42,11 +42,10 @@ pkgs.stdenvNoCC.mkDerivation {
   D3D_PREFIX = "/opt/dxvk";
   DXVK_COMMIT = spec.rev;
   DXVK_DESCRIBE = spec.describe;
+  PATCHES_DIR = "${patchDir}";
 
   preBuild = ''
     export PATH="${pkgs.glslang}/bin:${llvmMingw}/bin:$PATH"
-    mkdir -p .bst/patches
-    cp -f ${patchDir}/*.patch .bst/patches/
     export JOBS="$NIX_BUILD_CORES"
   '';
 
