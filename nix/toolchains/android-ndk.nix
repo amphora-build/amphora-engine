@@ -7,16 +7,17 @@ pkgs.stdenvNoCC.mkDerivation {
   pname = "android-ndk";
   version = spec.version;
 
-  src = pkgs.fetchzip {
+  src = pkgs.fetchurl {
     url = spec.url;
     sha256 = spec.sha256;
-    stripRoot = true;
   };
 
-  nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+  nativeBuildInputs = [ pkgs.autoPatchelfHook pkgs.unzip ];
   buildInputs = [
     pkgs.stdenv.cc.cc.lib
     pkgs.zlib
+    pkgs.zstd
+    pkgs.libxml2
     pkgs.ncurses5
     pkgs.libxcrypt-legacy
   ];
@@ -26,9 +27,14 @@ pkgs.stdenvNoCC.mkDerivation {
   dontAutoPatchelf = true;
   dontStrip = true;
 
+  unpackPhase = ''
+    unzip -q "$src" -d unpack-root
+    mv unpack-root/* src-root
+  '';
+
   installPhase = ''
     mkdir -p "$out"
-    cp -a . "$out/"
+    cp -a src-root/. "$out/"
     autoPatchelf "$out/toolchains/llvm/prebuilt/linux-x86_64/bin" \
                  "$out/toolchains/llvm/prebuilt/linux-x86_64/lib" \
                  "$out/prebuilt/linux-x86_64/bin" || true

@@ -20,7 +20,9 @@ pkgs.stdenvNoCC.mkDerivation {
   buildInputs = pkgs.lib.optionals (!isDarwin) [
     pkgs.stdenv.cc.cc.lib
     pkgs.zlib
+    pkgs.zstd
     pkgs.libxml2
+    pkgs.ncurses
   ];
 
   dontAutoPatchelf = true;
@@ -36,6 +38,6 @@ pkgs.stdenvNoCC.mkDerivation {
     mkdir -p "$out"
     cp -a src-root/. "$out/"
   '' + pkgs.lib.optionalString (!isDarwin) ''
-    autoPatchelf "$out/bin" "$out/lib" || true
+    autoPatchelf "$out/bin" "$out/lib"
   '';
 }

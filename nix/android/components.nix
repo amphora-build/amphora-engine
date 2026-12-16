@@ -159,7 +159,7 @@ let
     GLSLANG_ROOT = "${pkgs.glslang}";
     HOST_CC = "${pkgs.gcc}/bin/gcc";
     MESA_VERSION = A.mesa.version;
-    MESA_WGL_PREFIX = "/opt/mesa-wgl";
+    WGL_PREFIX = "/opt/mesa-wgl";
     buildPhase = ''
       mkdir -p .bst/patches
       cp -f ${wglPatchDir}/*.patch .bst/patches/
