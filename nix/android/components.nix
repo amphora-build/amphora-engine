@@ -13,7 +13,13 @@ let
   checkUnwind = P.file (root + "/scripts/check-arm64ec-unwind.py");
   hostFreetype = pkgs.symlinkJoin {
     name = "amphora-host-freetype";
-    paths = [ pkgs.freetype pkgs.freetype.dev pkgs.zlib pkgs.zlib.dev pkgs.libpng pkgs.libpng.dev ];
+    paths = [
+      pkgs.freetype pkgs.freetype.dev
+      pkgs.zlib pkgs.zlib.dev
+      pkgs.libpng pkgs.libpng.dev
+      pkgs.bzip2 pkgs.bzip2.dev
+      pkgs.brotli pkgs.brotli.dev
+    ];
   };
 
   fexPatchDir = P.dir "patches-android-fex" (root + "/patches/android/fex");
@@ -229,6 +235,7 @@ let
     dontUseNinjaBuild = true;
     nativeBuildInputs = [
       pkgs.gcc pkgs.binutils pkgs.gnumake pkgs.bison pkgs.flex pkgs.m4
+      pkgs.autoconf pkgs.automake pkgs.libtool
       pkgs.pkg-config-unwrapped pkgs.python3 pkgs.perl pkgs.gettext pkgs.ccache
       pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gawk pkgs.gnugrep pkgs.diffutils pkgs.file
     ];
@@ -270,7 +277,7 @@ let
     dontUseMesonConfigure = true;
     dontUseCmakeConfigure = true;
     dontUseNinjaBuild = true;
-    nativeBuildInputs = [ pkgs.python3 pkgs.gnutar pkgs.xz pkgs.coreutils pkgs.findutils pkgs.file pkgs.gnused pkgs.gawk pkgs.gnugrep ];
+    nativeBuildInputs = [ pkgs.python3 pkgs.gnutar pkgs.xz pkgs.coreutils pkgs.findutils pkgs.diffutils pkgs.file pkgs.gnused pkgs.gawk pkgs.gnugrep ];
 
     TARGET_TRIPLE = A.targetTriple;
     ANDROID_NDK_HOME = "${androidNdk}";
