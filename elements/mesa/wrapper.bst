@@ -21,7 +21,7 @@ sources:
 - kind: git
   url: amphora:wrapper-bionic.git
   track: main
-  ref: 4d91f6640cabbdedf3142c575a6bc06b9ee04e7a
+  ref: 4c6a17929d7ad29788e1167bf061d7b77898bfb6
   checkout-submodules: false
 - kind: local
   path: scripts/wrapper.sh
@@ -34,7 +34,7 @@ environment:
   INSTALL_ROOT: "%{install-root}"
   JOBS: "%{max-jobs}"
   # Checked against the git source ref by ci/lint/check-pins.py.
-  WRAPPER_COMMIT: 4d91f6640cabbdedf3142c575a6bc06b9ee04e7a
+  WRAPPER_COMMIT: 4c6a17929d7ad29788e1167bf061d7b77898bfb6
 
 environment-nocache:
 - JOBS
