@@ -21,6 +21,7 @@ pkgs.stdenvNoCC.mkDerivation {
     pkgs.stdenv.cc.cc.lib
     pkgs.zlib
     pkgs.zstd
+    pkgs.xz
     pkgs.libxml2
     pkgs.ncurses
   ];
@@ -38,6 +39,6 @@ pkgs.stdenvNoCC.mkDerivation {
     mkdir -p "$out"
     cp -a src-root/. "$out/"
   '' + pkgs.lib.optionalString (!isDarwin) ''
-    autoPatchelf "$out/bin" "$out/lib"
+    autoPatchelf --ignore-missing="libxml2.so.2" "$out/bin" "$out/lib"
   '';
 }

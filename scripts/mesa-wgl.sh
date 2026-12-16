@@ -118,10 +118,10 @@ build() {
   mkdir -p "$OUT" "$PKG_CONFIG_LIBDIR"
   cat > "$OUT/native.txt" <<NATIVE
 [binaries]
-c = '${HOST_CC:-gcc}'
-cpp = '/usr/bin/g++'
-ar = '/usr/bin/ar'
-strip = '/usr/bin/strip'
+c = '$(command -v gcc)'
+cpp = '$(command -v g++)'
+ar = '$(command -v ar)'
+strip = '$(command -v strip)'
 NATIVE
 
   cross_file i386 i686-w64-mingw32 x86 i686 "$i386_flags" "-static -static-libgcc -static-libstdc++ -Wl,--gc-sections"

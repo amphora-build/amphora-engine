@@ -216,6 +216,7 @@ let
         --cpu=armv8-a \
         --cc="$CC" \
         --cxx="$CXX" \
+        --host-cc="${pkgs.gcc}/bin/gcc" \
         --ar="$AR" \
         --ranlib="$RANLIB" \
         --nm="$NM" \

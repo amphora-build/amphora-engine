@@ -83,8 +83,6 @@ let
       nativeBuildInputs = [
         pkgs.gnumake
         pkgs.pkg-config
-        pkgs.gcc
-        pkgs.binutils
         pkgs.coreutils
         pkgs.findutils
         pkgs.gnused
