@@ -49,6 +49,7 @@ let
     version = L.nettle.version;
     src = fetchTar L.nettle;
     deps = [ gmp ];
+    nativeBuildInputs = [ pkgs.m4 ];
     configureFlags = [
       "--enable-shared"
       "--disable-static"
@@ -57,6 +58,9 @@ let
       "--with-include-path=${sys}/usr/include"
       "--with-lib-path=${sys}/usr/lib"
     ];
+    extraEnv = {
+      CC_FOR_BUILD = "${pkgs.gcc}/bin/gcc";
+    };
     postInstall = ''
       test -e "$out/usr/lib/libhogweed.so"
       find "$out/usr/lib" -type f \( -name 'libnettle.so*' -o -name 'libhogweed.so*' \) -exec "$STRIP" {} +
@@ -216,6 +220,7 @@ let
         --cpu=armv8-a \
         --cc="$CC" \
         --cxx="$CXX" \
+        --host-cc="${pkgs.gcc}/bin/gcc" \
         --ar="$AR" \
         --ranlib="$RANLIB" \
         --nm="$NM" \
@@ -238,13 +243,26 @@ let
     '';
   } // (androidLib.commonEnv sys));
 
+  gstHostPkgConfig = pkgs.writeShellScript "pkg-config-for-build" ''
+    unset PKG_CONFIG_SYSROOT_DIR PKG_CONFIG_PATH
+    export PKG_CONFIG_LIBDIR="${pkgs.glib.dev}/lib/pkgconfig"
+    exec "${pkgs.pkg-config-unwrapped}/bin/pkg-config" "$@"
+  '';
+  gstNativeFile = pkgs.writeText "meson-gst-native.ini" ''
+    [binaries]
+    pkg-config = '${gstHostPkgConfig}'
+    glib-mkenums = '${pkgs.glib.dev}/bin/glib-mkenums'
+    glib-genmarshal = '${pkgs.glib.dev}/bin/glib-genmarshal'
+  '';
+
   gstreamer = androidLib.mkAndroidMeson {
     pname = "android-gstreamer";
     version = L.gstreamer.version;
     src = fetchTar L.gstreamer;
     deps = [ glib ];
-    nativeBuildInputs = [ pkgs.bison pkgs.flex ];
+    nativeBuildInputs = [ pkgs.bison pkgs.flex pkgs.glib.dev ];
     mesonFlags = [
+      "--native-file=${gstNativeFile}"
       "-Dintrospection=disabled" "-Ddoc=disabled" "-Dtests=disabled"
       "-Dexamples=disabled" "-Dbenchmarks=disabled" "-Dtools=disabled"
       "-Dbash-completion=disabled" "-Dptp-helper-permissions=none"
@@ -260,7 +278,9 @@ let
     version = L.gstPluginsBase.version;
     src = fetchTar L.gstPluginsBase;
     deps = [ glib gstreamer libogg ];
+    nativeBuildInputs = [ pkgs.glib.dev ];
     mesonFlags = [
+      "--native-file=${gstNativeFile}"
       "-Dauto_features=disabled" "-Dadder=enabled" "-Dapp=enabled"
       "-Daudioconvert=enabled" "-Daudioresample=enabled" "-Dogg=enabled"
       "-Dpbtypes=enabled" "-Dplayback=enabled" "-Dtypefind=enabled"
@@ -277,10 +297,14 @@ let
     version = L.gstPluginsGood.version;
     src = fetchTar L.gstPluginsGood;
     deps = [ glib gstreamer gstPluginsBase ];
+    nativeBuildInputs = [ pkgs.glib.dev ];
     mesonFlags = [
-      "-Dauto_features=disabled" "-Daudioparsers=enabled" "-Dautodetect=enabled"
-      "-Davi=enabled" "-Disomp4=enabled" "-Dmatroska=enabled"
-      "-Dwavparse=enabled" "-Dorc=disabled" "-Dnls=disabled"
+      "--native-file=${gstNativeFile}"
+      "-Dauto_features=disabled" "-Dapetag=enabled" "-Daudioparsers=enabled"
+      "-Dautodetect=enabled" "-Davi=enabled" "-Ddebugutils=enabled"
+      "-Ddeinterlace=enabled" "-Dicydemux=enabled" "-Did3demux=enabled"
+      "-Disomp4=enabled" "-Dmatroska=enabled" "-Dvideobox=enabled"
+      "-Dvideofilter=enabled" "-Dwavparse=enabled" "-Dorc=disabled" "-Dnls=disabled"
     ];
     postInstall = ''
       find "$out/usr/lib" -type f -name 'libgst*.so*' -exec "$STRIP" --strip-unneeded {} +
@@ -292,7 +316,9 @@ let
     version = L.gstPluginsBad.version;
     src = fetchTar L.gstPluginsBad;
     deps = [ glib gstreamer gstPluginsBase ];
+    nativeBuildInputs = [ pkgs.glib.dev ];
     mesonFlags = [
+      "--native-file=${gstNativeFile}"
       "-Dauto_features=disabled" "-Dvideoparsers=enabled"
       "-Dmpegtsdemux=enabled" "-Daudiobuffersplit=enabled"
       "-Dorc=disabled" "-Dnls=disabled"
@@ -307,7 +333,8 @@ let
     version = L.gstPluginsUgly.version;
     src = fetchTar L.gstPluginsUgly;
     deps = [ glib gstreamer gstPluginsBase ];
-    mesonFlags = [ "-Dauto_features=disabled" "-Dasfdemux=enabled" "-Dorc=disabled" "-Dnls=disabled" ];
+    nativeBuildInputs = [ pkgs.glib.dev ];
+    mesonFlags = [ "--native-file=${gstNativeFile}" "-Dauto_features=disabled" "-Dgpl=disabled" "-Dasfdemux=enabled" "-Dnls=disabled" ];
     postInstall = ''
       find "$out/usr/lib" -type f -name 'libgst*.so*' -exec "$STRIP" --strip-unneeded {} +
     '';
@@ -318,7 +345,8 @@ let
     version = L.gstLibav.version;
     src = fetchTar L.gstLibav;
     deps = [ glib gstreamer gstPluginsBase ffmpeg ];
-    mesonFlags = [ "-Ddoc=disabled" "-Dtests=disabled" ];
+    nativeBuildInputs = [ pkgs.glib.dev ];
+    mesonFlags = [ "--native-file=${gstNativeFile}" "-Ddoc=disabled" "-Dtests=disabled" ];
     postInstall = ''
       find "$out/usr/lib" -type f -name 'libgst*.so*' -exec "$STRIP" --strip-unneeded {} +
     '';
@@ -334,7 +362,20 @@ let
     ];
   };
 
-  # Unified sysroot staged into Wine & runtime assembly.
+  # Minimal compile-time sysroot for Wine (excludes runtime-only GStreamer plugins
+  # so plugin changes never invalidate Wine builds).
+  wineSysroot = androidLib.mkAndroidSysroot "wine-build" [
+    freetype
+    gmp
+    nettle
+    gnutls
+    glib
+    ffmpeg
+    gstreamer
+    gstPluginsBase
+  ];
+
+  # Full runtime sysroot staged into final runtime assembly.
   sysroot = androidLib.mkAndroidSysroot "runtime-full" [
     freetype
     gmp
@@ -354,5 +395,5 @@ in
   inherit
     freetype gmp nettle gnutls libffi libiconv libogg pcre2 dav1d
     glib ffmpeg gstreamer gstPluginsBase gstPluginsGood gstPluginsBad
-    gstPluginsUgly gstLibav libdrm sysroot;
+    gstPluginsUgly gstLibav libdrm wineSysroot sysroot;
 }

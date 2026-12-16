@@ -23,7 +23,7 @@ pkgs.stdenvNoCC.mkDerivation {
   dontUnpack = true;
   dontFixup = true;
 
-  nativeBuildInputs = [ pyEnv pkgs.gnutar pkgs.gzip ];
+  nativeBuildInputs = [ pyEnv pkgs.gnutar pkgs.gzip pkgs.coreutils ];
 
   buildPhase = ''
     mkdir -p work/liberation "$out/share/fonts"
@@ -33,9 +33,15 @@ pkgs.stdenvNoCC.mkDerivation {
   '';
 
   installPhase = ''
+    fonts_hash="$(LC_ALL=C sh -c 'cd "$1" && sha256sum *.ttf' _ "$out/share/fonts" | sha256sum | cut -c1-8)"
+    cjk_hash="$(sha256sum "$out/share/fonts/NotoSansCJK-Regular.ttc" | cut -c1-8)"
     cat > "$out/amphora-fonts.env" <<EOF
 FONTS_VERSION=${f.liberation.version}
+FONTS_HASH=$fonts_hash
+EOF
+    cat > "$out/amphora-cjk-fonts.env" <<EOF
 CJK_FONTS_VERSION=${f.notoCjk.version}
+CJK_FONTS_HASH=$cjk_hash
 CJK_FONTS_COMMIT=${f.notoCjk.rev}
 EOF
   '';

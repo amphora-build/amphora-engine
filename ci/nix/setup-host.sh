@@ -28,7 +28,7 @@ fi
 echo "==> Configuring /var/cache/ccache (group=${NIX_GRP})"
 sudo mkdir -p /var/cache/ccache/macos /var/cache/ccache/android
 sudo chown -R "$(id -un):${NIX_GRP}" /var/cache/ccache
-sudo chmod -R 2775 /var/cache/ccache
+sudo chmod -R 2777 /var/cache/ccache
 
 echo "==> Writing /etc/nix/nix.custom.conf"
 sudo mkdir -p /etc/nix

@@ -16,7 +16,7 @@ OUT="$SRC/_amphora"
 JOBS="${JOBS:-$(nproc)}"
 API="${TARGET##*android}"
 NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-export PATH="/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH="$PATH"
 unset CC CXX AR RANLIB NM STRIP CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
 export PKG_CONFIG_LIBDIR="$OUT/no-pkgconfig"
 unset PKG_CONFIG_PATH
@@ -46,10 +46,10 @@ endian = 'little'
 CROSS
   cat > "$OUT/native.txt" <<NATIVE
 [binaries]
-c = '/usr/bin/gcc'
-cpp = '/usr/bin/g++'
-ar = '/usr/bin/ar'
-strip = '/usr/bin/strip'
+c = '$(command -v gcc)'
+cpp = '$(command -v g++)'
+ar = '$(command -v ar)'
+strip = '$(command -v strip)'
 NATIVE
 
   meson setup "$OUT/build" "$SRC" \

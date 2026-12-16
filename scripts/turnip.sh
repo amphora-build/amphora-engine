@@ -64,10 +64,10 @@ endian = 'little'
 CROSS
   cat > "$OUT/native.txt" <<NATIVE
 [binaries]
-c = '${HOST_CC:-gcc}'
-cpp = '/usr/bin/g++'
-ar = '/usr/bin/ar'
-strip = '/usr/bin/strip'
+c = '$(command -v gcc)'
+cpp = '$(command -v g++)'
+ar = '$(command -v ar)'
+strip = '$(command -v strip)'
 NATIVE
 
   meson setup "$OUT/build" "$SRC" \

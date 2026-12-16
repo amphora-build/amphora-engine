@@ -18,7 +18,7 @@ let
     ar = '${ndkBin}/llvm-ar'
     strip = '${ndkBin}/llvm-strip'
     ranlib = '${ndkBin}/llvm-ranlib'
-    pkg-config = '${pkgs.pkg-config}/bin/pkg-config'
+    pkg-config = '${pkgs.pkg-config-unwrapped}/bin/pkg-config'
 
     [built-in options]
     c_args = ['-fPIC', '-O2']
@@ -82,9 +82,7 @@ let
       dontStrip = true;
       nativeBuildInputs = [
         pkgs.gnumake
-        pkgs.pkg-config
-        pkgs.gcc
-        pkgs.binutils
+        pkgs.pkg-config-unwrapped
         pkgs.coreutils
         pkgs.findutils
         pkgs.gnused
@@ -95,6 +93,7 @@ let
       ] ++ nativeBuildInputs;
 
       configurePhase = ''
+        patchShebangs --build .
         runHook preConfigure
         mkdir -p _build && cd _build
         ../configure \
@@ -143,7 +142,7 @@ let
       nativeBuildInputs = [
         pkgs.meson
         pkgs.ninja
-        pkgs.pkg-config
+        pkgs.pkg-config-unwrapped
         pkgs.python3
         pkgs.coreutils
         pkgs.findutils
@@ -151,6 +150,7 @@ let
       ] ++ nativeBuildInputs;
 
       configurePhase = ''
+        patchShebangs --build .
         runHook preConfigure
         meson setup _build . \
           --prefix=/usr \
@@ -201,16 +201,18 @@ let
       nativeBuildInputs = [
         pkgs.cmake
         pkgs.ninja
-        pkgs.pkg-config
+        pkgs.pkg-config-unwrapped
         pkgs.coreutils
         pkgs.findutils
       ] ++ nativeBuildInputs;
 
       configurePhase = ''
+        patchShebangs --build .
         runHook preConfigure
         cmake -S . -B _build -G Ninja \
           -DCMAKE_BUILD_TYPE=Release \
           -DCMAKE_INSTALL_PREFIX=/usr \
+          -DCMAKE_INSTALL_LIBDIR=lib \
           -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
           -DCMAKE_C_COMPILER="${ndkBin}/${targetTriple}-clang" \
           -DCMAKE_CXX_COMPILER="${ndkBin}/${targetTriple}-clang++" \

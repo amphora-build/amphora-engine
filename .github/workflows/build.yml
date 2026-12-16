@@ -90,7 +90,15 @@ jobs:
           trap 'rm -f "$KEY_FILE"' EXIT
           printf '%s\n' "$NIX_CACHE_SIGNING_KEY" > "$KEY_FILE"
           chmod 600 "$KEY_FILE"
-          NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh macos-arm64 ./result
+          # Push all heavy component outputs (not just the zero-ref final archive)
+          # so changing one component hits R2 cache for every other component.
+          CACHE_PATHS=()
+          while IFS= read -r p; do [ -n "$p" ] && CACHE_PATHS+=("$p"); done < <(
+            nix build --no-link --print-out-paths \
+              .#macos-runtime .#macos-wine .#macos-fex .#macos-kosmickrisp \
+              .#macos-fossilize .#dxvk .#vkd3d-proton .#fonts
+          )
+          NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh macos-arm64 "${CACHE_PATHS[@]}"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -138,7 +146,20 @@ jobs:
           trap 'rm -f "$KEY_FILE"' EXIT
           printf '%s\n' "$NIX_CACHE_SIGNING_KEY" > "$KEY_FILE"
           chmod 600 "$KEY_FILE"
-          NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh android-arm64 ./result
+          # Push all heavy component outputs (android-runtime has zero /nix/store
+          # refs by design, so pushing only ./result would skip component cache).
+          CACHE_PATHS=()
+          while IFS= read -r p; do [ -n "$p" ] && CACHE_PATHS+=("$p"); done < <(
+            nix build --no-link --print-out-paths \
+              .#android-runtime .#android-wine .#android-fex .#android-turnip \
+              .#android-wrapper .#android-mesa-wgl .#android-fossilize \
+              .#android-sysroot .#dxvk .#vkd3d-proton .#fonts
+          )
+          if command -v aws >/dev/null 2>&1; then
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh android-arm64 "${CACHE_PATHS[@]}"
+          else
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" nix shell nixpkgs#awscli2 -c bash ci/nix/push-cache.sh android-arm64 "${CACHE_PATHS[@]}"
+          fi
 
       - uses: actions/upload-artifact@v7
         with:

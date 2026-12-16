@@ -20,12 +20,16 @@ pkgs.stdenvNoCC.mkDerivation {
   buildInputs = pkgs.lib.optionals (!isDarwin) [
     pkgs.stdenv.cc.cc.lib
     pkgs.zlib
+    pkgs.zstd
+    pkgs.xz
     pkgs.libxml2
+    pkgs.ncurses
   ];
 
   dontAutoPatchelf = true;
   dontStrip = true;
   dontFixup = isDarwin;
+  autoPatchelfIgnoreMissingDeps = [ "libxml2.so.2" ];
 
   unpackPhase = ''
     mkdir -p src-root
@@ -36,6 +40,6 @@ pkgs.stdenvNoCC.mkDerivation {
     mkdir -p "$out"
     cp -a src-root/. "$out/"
   '' + pkgs.lib.optionalString (!isDarwin) ''
-    autoPatchelf "$out/bin" "$out/lib" || true
+    autoPatchelf "$out/bin" "$out/lib"
   '';
 }

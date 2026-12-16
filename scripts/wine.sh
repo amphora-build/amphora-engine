@@ -188,9 +188,12 @@ target_env() {
   export DLLTOOL="$LLVM_MINGW_ROOT/bin/llvm-dlltool"
   # Wine's configure only looks for $host-pkg-config when cross compiling;
   # name the plain one and confine it to the target sysroot.
+  # GNU pkg-config strips -I/usr/include and -L/usr/lib before applying
+  # PKG_CONFIG_SYSROOT_DIR unless ALLOW_SYSTEM_* are set.
   export PKG_CONFIG=pkg-config PKG_CONFIG_PATH=''
   export PKG_CONFIG_SYSROOT_DIR="$TARGET_SYSROOT"
   export PKG_CONFIG_LIBDIR="$TARGET_SYSROOT/usr/lib/pkgconfig:$TARGET_SYSROOT/usr/share/pkgconfig"
+  export PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 PKG_CONFIG_ALLOW_SYSTEM_LIBS=1
   # -fdebug-compilation-dir=.: debug info records no build-root path either, so
   # the objects themselves do not depend on where the tree was built.
   export CFLAGS="-O2 -g -fdebug-compilation-dir=. -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES"
@@ -203,7 +206,8 @@ host_env() {
   if [ "$CCACHE_MODE" != off ]; then
     export CC="$CCACHE_WRAP/gcc" CXX="$CCACHE_WRAP/g++"
   fi
-  unset AR RANLIB STRIP DLLTOOL CFLAGS CROSSCFLAGS LDFLAGS PKG_CONFIG PKG_CONFIG_SYSROOT_DIR
+  unset AR RANLIB STRIP DLLTOOL CFLAGS CROSSCFLAGS LDFLAGS PKG_CONFIG PKG_CONFIG_SYSROOT_DIR \
+        PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS
   export PKG_CONFIG_PATH='' PKG_CONFIG_LIBDIR="$HOST_FREETYPE/lib/pkgconfig"
   export LD_LIBRARY_PATH="$HOST_FREETYPE/lib"
 }
