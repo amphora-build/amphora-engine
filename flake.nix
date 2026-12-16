@@ -56,7 +56,7 @@
             wineSrc = sources.macosWine;
           };
           fossilize = import ./nix/macos/fossilize.nix {
-            inherit pkgs pins macosLib;
+            inherit pkgs pins root macosLib;
             fossilizeSrc = sources.fossilize;
           };
           runtime = import ./nix/macos/runtime.nix {

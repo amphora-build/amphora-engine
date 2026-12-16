@@ -5,13 +5,18 @@
 # can cleanly relocate all dylibs to `@rpath/` and pass `check-macho-hygiene.py`.
 { pkgs, pins, root, macosLib, ccacheLib, llvmMingw, wineSrc }:
 let
+  P = import ../lib/path.nix;
   spec = pins.macos.wine;
-  patchDir = root + "/patches/macos/wine";
+  patchDir = P.dir "patches-macos-wine" (root + "/patches/macos/wine");
+  gstPkgs = pkgs.gst_all_1;
   wineDeps = [
     pkgs.freetype
     pkgs.gnutls
     pkgs.sdl2-compat
     pkgs.ffmpeg
+    pkgs.glib
+    gstPkgs.gstreamer
+    gstPkgs.gst-plugins-base
     pkgs.vulkan-loader
     pkgs.vulkan-headers
     pkgs.gettext
@@ -69,6 +74,18 @@ s = s.replace(
 assert s != orig, "wine.inf.in FEX replacement did not match!"
 p.write_text(s)
 PY
+    # Register wine/darwin_inproc_sync.h in include/Makefile.in so tools/makedep
+    # resolves `#include "wine/darwin_inproc_sync.h"` on a clean configure.
+    python3 - include/Makefile.in <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+s = p.read_text()
+if "wine/darwin_inproc_sync.h" not in s:
+    target = "\twine/list.h \\\n"
+    assert target in s, "wine/list.h not found in include/Makefile.in"
+    s = s.replace(target, "\twine/darwin_inproc_sync.h \\\n" + target, 1)
+    p.write_text(s)
+PY
   '';
 
   configurePhase = ''
@@ -100,7 +117,7 @@ PY
     export i386_CXX="$WRAP/mingw-clang++"
 
     export PKG_CONFIG_PATH="${pkgs.lib.makeSearchPathOutput "dev" "lib/pkgconfig" wineDeps}:${pkgs.lib.makeSearchPath "lib/pkgconfig" wineDeps}:${pkgs.lib.makeSearchPath "share/pkgconfig" wineDeps}"
-    INC_FLAGS="${pkgs.lib.concatMapStringsSep " " (d: "-I${pkgs.lib.getDev d}/include") wineDeps} -I${pkgs.lib.getDev pkgs.freetype}/include/freetype2"
+    INC_FLAGS="${pkgs.lib.concatMapStringsSep " " (d: "-I${pkgs.lib.getDev d}/include") wineDeps} -I${pkgs.lib.getDev pkgs.freetype}/include/freetype2 -I${pkgs.lib.getDev pkgs.glib}/include/glib-2.0 -I${pkgs.lib.getLib pkgs.glib}/lib/glib-2.0/include -I${pkgs.lib.getDev gstPkgs.gstreamer}/include/gstreamer-1.0 -I${pkgs.lib.getDev gstPkgs.gst-plugins-base}/include/gstreamer-1.0"
     LIB_FLAGS="${pkgs.lib.concatMapStringsSep " " (d: "-L${pkgs.lib.getLib d}/lib") wineDeps}"
 
     export CFLAGS="${macosLib.commonCflags} $INC_FLAGS"
@@ -122,9 +139,9 @@ PY
       --with-gnutls \
       --with-sdl \
       --with-ffmpeg \
+      --with-gstreamer \
       --without-x \
       --without-wayland \
-      --without-gstreamer \
       --without-alsa \
       --without-pulse \
       --without-oss \

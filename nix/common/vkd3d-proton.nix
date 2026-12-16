@@ -2,8 +2,11 @@
 # Enforces scripts/check-arm64ec-unwind.py on every ARM64EC DLL at build time.
 { pkgs, pins, root, llvmMingw, vkd3dSrc }:
 let
+  P = import ../lib/path.nix;
   spec = pins.common.vkd3dProton;
-  patchDir = root + "/patches/common/vkd3d-proton";
+  patchDir = P.dir "patches-vkd3d" (root + "/patches/common/vkd3d-proton");
+  d3dSh = P.file (root + "/scripts/d3d.sh");
+  checkUnwind = P.file (root + "/scripts/check-arm64ec-unwind.py");
 in
 pkgs.stdenvNoCC.mkDerivation {
   pname = "amphora-vkd3d-proton";
@@ -12,6 +15,8 @@ pkgs.stdenvNoCC.mkDerivation {
 
   dontFixup = true;
   dontStrip = true;
+  dontUseMesonConfigure = true;
+  dontUseNinjaBuild = true;
 
   nativeBuildInputs = [
     pkgs.meson
@@ -28,7 +33,12 @@ pkgs.stdenvNoCC.mkDerivation {
     (patchDir + "/vkd3d-mali-fp16-alignment.patch")
   ];
 
+  postPatch = ''
+    patchShebangs --build .
+  '';
+
   LLVM_MINGW_ROOT = "${llvmMingw}";
+  GLSLANG_ROOT = "${pkgs.glslang}";
   D3D_PREFIX = "/opt/vkd3d-proton";
   VKD3D_COMMIT = spec.rev;
   VKD3D_BUILD = spec.build;
@@ -43,7 +53,7 @@ pkgs.stdenvNoCC.mkDerivation {
 
   buildPhase = ''
     runHook preBuild
-    bash ${root}/scripts/d3d.sh vkd3d-proton build
+    bash ${d3dSh} vkd3d-proton build
     runHook postBuild
   '';
 
@@ -51,10 +61,10 @@ pkgs.stdenvNoCC.mkDerivation {
     runHook preInstall
     export INSTALL_ROOT="$PWD/_install"
     mkdir -p "$INSTALL_ROOT"
-    bash ${root}/scripts/d3d.sh vkd3d-proton install
+    bash ${d3dSh} vkd3d-proton install
     mkdir -p "$out"
     cp -a "$INSTALL_ROOT/opt/vkd3d-proton/." "$out/"
-    python3 ${root}/scripts/check-arm64ec-unwind.py "$out"/lib/wine/vkd3d-proton/aarch64-windows/*.dll
+    python3 ${checkUnwind} "$out"/lib/wine/vkd3d-proton/aarch64-windows/*.dll
     runHook postInstall
   '';
 }

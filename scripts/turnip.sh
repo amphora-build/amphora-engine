@@ -26,7 +26,7 @@ OUT="$SRC/_amphora"
 JOBS="${JOBS:-$(nproc)}"
 API="${TARGET##*android}"
 NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-export PATH="/opt/glslang/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH="${GLSLANG_ROOT:-/opt/glslang}/bin:$PATH"
 # project.conf exports the NDK compilers for every element; meson takes them
 # from the cross file, and the generators it runs on the build machine must
 # not pick them up.
@@ -64,7 +64,7 @@ endian = 'little'
 CROSS
   cat > "$OUT/native.txt" <<NATIVE
 [binaries]
-c = '/usr/bin/gcc'
+c = '${HOST_CC:-gcc}'
 cpp = '/usr/bin/g++'
 ar = '/usr/bin/ar'
 strip = '/usr/bin/strip'

@@ -6,8 +6,12 @@
 #     Apple Silicon hardware TSO (`thread_set_x86_64_compat(1)`) enabled.
 { pkgs, pins, root, macosLib, ccacheLib, llvmMingw, fexSrc }:
 let
+  P = import ../lib/path.nix;
   spec = pins.macos.fex;
   shortRev = builtins.substring 0 7 spec.rev;
+  lazyAfpPatch = P.file (root + "/patches/macos/fex/0001-fex-apple-silicon-lazy-afp-fpcr-elision.patch");
+  checkUnwind = P.file (root + "/scripts/check-arm64ec-unwind.py");
+  fexUnixLibCpp = P.file ./fex-unixlib.cpp;
 in
 pkgs.stdenvNoCC.mkDerivation {
   pname = "amphora-macos-fex";
@@ -17,6 +21,12 @@ pkgs.stdenvNoCC.mkDerivation {
   __noChroot = true;
   dontFixup = true;
   dontStrip = true;
+  dontUseCmakeConfigure = true;
+  dontUseNinjaBuild = true;
+
+  patches = [
+    lazyAfpPatch
+  ];
 
   nativeBuildInputs = [
     pkgs.cmake
@@ -78,7 +88,7 @@ pkgs.stdenvNoCC.mkDerivation {
     done
 
     # Hard build gate: every ARM64EC prologue must be covered by ExtraRFETable.
-    python3 ${root}/scripts/check-arm64ec-unwind.py \
+    python3 ${checkUnwind} \
       "$out/lib/wine/aarch64-windows/libarm64ecfex.dll"
 
     # Build native Darwin hardware-TSO FEXUnixLib (.so Mach-O dylibs).
@@ -87,7 +97,7 @@ pkgs.stdenvNoCC.mkDerivation {
         -dynamiclib -install_name "@rpath/$lib" \
         -Wl,-headerpad_max_install_names \
         -I"$PWD/Source/Windows/UnixLib" \
-        ${./fex-unixlib.cpp} \
+        ${fexUnixLibCpp} \
         -o "$out/lib/wine/aarch64-unix/$lib"
       /usr/bin/codesign -f -s - "$out/lib/wine/aarch64-unix/$lib" >/dev/null
     done

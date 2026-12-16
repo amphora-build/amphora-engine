@@ -3,7 +3,10 @@
 # Identical output shared byte-for-byte between Android and macOS runtimes.
 { pkgs, pins, root }:
 let
+  P = import ../lib/path.nix;
   f = pins.common.fonts;
+  fontsPy = P.file (root + "/scripts/fonts.py");
+  cjkFontsPy = P.file (root + "/scripts/cjk_fonts.py");
   liberationTar = pkgs.fetchurl {
     url = f.liberation.url;
     sha256 = f.liberation.sha256;
@@ -25,8 +28,8 @@ pkgs.stdenvNoCC.mkDerivation {
   buildPhase = ''
     mkdir -p work/liberation "$out/share/fonts"
     tar -xzf "${liberationTar}" -C work/liberation --strip-components=1
-    python3 ${root}/scripts/fonts.py work/liberation "$out/share/fonts"
-    python3 ${root}/scripts/cjk_fonts.py "${notoTtc}" "$out/share/fonts/NotoSansCJK-Regular.ttc"
+    python3 ${fontsPy} work/liberation "$out/share/fonts"
+    python3 ${cjkFontsPy} "${notoTtc}" "$out/share/fonts/NotoSansCJK-Regular.ttc"
   '';
 
   installPhase = ''

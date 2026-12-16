@@ -7,6 +7,10 @@
 # `runtime.env` ready for GitHub Release & `amphora-cache`.
 { pkgs, pins, root, wine, fex, kosmickrisp, dxvk, vkd3dProton, fonts, fossilize }:
 let
+  P = import ../lib/path.nix;
+  relocateMacho = P.file (root + "/ci/nix/relocate-macho.py");
+  checkMachoHygiene = P.file (root + "/ci/nix/check-macho-hygiene.py");
+  checkUnwind = P.file (root + "/scripts/check-arm64ec-unwind.py");
   wineShort = builtins.substring 0 12 pins.macos.wine.rev;
   fexShort = builtins.substring 0 7 pins.macos.fex.rev;
   mesaShort = pins.macos.mesa.short;
@@ -67,28 +71,67 @@ EOF
     cp -a ${dxvk}/lib/wine/dxvk/. "$STAGE/lib/wine/dxvk/"
     cp -a ${vkd3dProton}/lib/wine/vkd3d-proton/. "$STAGE/lib/wine/vkd3d-proton/"
 
-    echo "==> Staging shared Liberation + Noto CJK fonts"
+    echo "==> Staging shared Liberation + Noto CJK fonts (both share/fonts and share/wine/fonts)"
+    mkdir -p "$STAGE/share/wine/fonts"
     cp -a ${fonts}/share/fonts/. "$STAGE/share/fonts/"
+    cp -a ${fonts}/share/fonts/. "$STAGE/share/wine/fonts/"
 
-    echo "==> Staging native Darwin Fossilize"
-    if [ -f ${fossilize}/bin/fossilize-replay ]; then
-      cp -f ${fossilize}/bin/fossilize-replay "$STAGE/bin/"
-    fi
-    for d in ${fossilize}/lib/*.dylib; do
-      [ -f "$d" ] && cp -f "$d" "$STAGE/lib/"
+    echo "==> Staging GStreamer 1.0 plugins (incl. applemedia VideoToolbox + gst-libav)"
+    mkdir -p "$STAGE/lib/gstreamer-1.0"
+    for pkg in ${pkgs.gst_all_1.gstreamer} ${pkgs.gst_all_1.gst-plugins-base} ${pkgs.gst_all_1.gst-plugins-good} ${pkgs.gst_all_1.gst-plugins-bad} ${pkgs.gst_all_1.gst-plugins-ugly} ${pkgs.gst_all_1.gst-libav}; do
+      if [ -d "$pkg/lib/gstreamer-1.0" ]; then
+        find "$pkg/lib/gstreamer-1.0" -maxdepth 1 \( -name '*.dylib' -o -name '*.so' \) -exec cp -fL {} "$STAGE/lib/gstreamer-1.0/" \;
+      fi
     done
+
+    echo "==> Staging native Darwin Fossilize (implicit_layer.d + CLI tools)"
+    cp -f ${fossilize}/bin/fossilize-* "$STAGE/bin/"
+    cp -f ${fossilize}/lib/libVkLayer_fossilize.dylib "$STAGE/lib/"
+    ln -sfn "../../libVkLayer_fossilize.dylib" "$UNIX_LIB/libVkLayer_fossilize.dylib"
+    LAYER_DIR="$UNIX_LIB/wine.app/Contents/Resources/vulkan/implicit_layer.d"
+    mkdir -p "$LAYER_DIR"
+    cat > "$LAYER_DIR/VkLayer_fossilize.json" <<'EOF'
+{
+    "file_format_version": "1.0.0",
+    "layer": {
+        "name": "VK_LAYER_fossilize",
+        "type": "GLOBAL",
+        "library_path": "../../../../../libVkLayer_fossilize.dylib",
+        "api_version": "1.4.303",
+        "implementation_version": "1",
+        "description": "Fossilize capture layer",
+        "functions": {
+            "vkGetInstanceProcAddr": "VK_LAYER_fossilize_GetInstanceProcAddr",
+            "vkGetDeviceProcAddr": "VK_LAYER_fossilize_GetDeviceProcAddr"
+        },
+        "enable_environment": {
+            "FOSSILIZE": "1"
+        },
+        "disable_environment": {
+            "DISABLE_FOSSILIZE": "1"
+        }
+    }
+}
+EOF
 
     # Drop headers / manpages / static archives not needed at runtime.
     rm -rf "$STAGE/include" "$STAGE/share/man" "$STAGE/lib/pkgconfig"
 
     echo "==> De-Nixifying & relocating all Mach-O binaries to @rpath"
-    python3 ${root}/ci/nix/relocate-macho.py "$STAGE" --identity -
+    python3 ${relocateMacho} "$STAGE" --identity -
+
+    # Ensure fossilize-replay can dlopen bundled libvulkan.1.dylib via volkInitialize()
+    # without needing DYLD_FALLBACK_LIBRARY_PATH.
+    if [ -f "$STAGE/bin/fossilize-replay" ]; then
+      /usr/bin/install_name_tool -add_rpath "@executable_path/../lib/wine/aarch64-unix" "$STAGE/bin/fossilize-replay" 2>/dev/null || true
+      /usr/bin/codesign -f -s - "$STAGE/bin/fossilize-replay" >/dev/null
+    fi
 
     echo "==> Gate 1: Mach-O self-containment & signature hygiene"
-    python3 ${root}/ci/nix/check-macho-hygiene.py "$STAGE"
+    python3 ${checkMachoHygiene} "$STAGE"
 
     echo "==> Gate 2: ARM64EC ExtraRFETable unwind coverage"
-    python3 ${root}/scripts/check-arm64ec-unwind.py \
+    python3 ${checkUnwind} \
       "$WIN_LIB/libarm64ecfex.dll" \
       "$STAGE"/lib/wine/dxvk/aarch64-windows/*.dll \
       "$STAGE"/lib/wine/vkd3d-proton/aarch64-windows/*.dll
@@ -120,7 +163,7 @@ EOF
     tar --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner \
       -C "$PWD/stage" -cf - . | xz -T0 -6 > "$ARCHIVE"
 
-    SHA256="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
+    SHA256="$(sha256sum "$ARCHIVE" | awk '{print $1}')"
     SIZE="$(wc -c < "$ARCHIVE" | tr -d ' ')"
     FILES="$(find "$PWD/stage" -type f -o -type l | wc -l | tr -d ' ')"
     BYTES="$(python3 -c 'import os,sys; print(sum(os.lstat(os.path.join(r,f)).st_size for r,_,fs in os.walk(sys.argv[1]) for f in fs))' "$PWD/stage")"

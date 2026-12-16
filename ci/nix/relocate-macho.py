@@ -19,6 +19,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 
 MACHO_MAGICS = {
     0xFEEDFACE,
@@ -194,21 +195,27 @@ def main() -> int:
                 print(f"error relocating {path}: {r.stderr.strip()}", file=sys.stderr)
                 return 1
 
-        # Preserve existing entitlements if the binary already had any
+        # Preserve existing entitlements if the binary already had any.
+        # Use `--xml` and write the temp plist outside the staged tree so we
+        # never leave stray files inside an `.app` bundle during signing.
         ent_r = subprocess.run(
-            ["/usr/bin/codesign", "-d", "--entitlements", ":-", path],
+            ["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", path],
             capture_output=True,
         )
         cs_cmd = ["/usr/bin/codesign", "-f", "-s", args.identity]
         ent_tmp = None
-        if ent_r.returncode == 0 and b"<plist" in ent_r.stdout:
-            ent_tmp = path + ".entitlements.tmp"
-            with open(ent_tmp, "wb") as ef:
-                ef.write(ent_r.stdout)
+        xml_idx = ent_r.stdout.find(b"<?xml")
+        if ent_r.returncode == 0 and xml_idx != -1 and b"<plist" in ent_r.stdout[xml_idx:]:
+            with tempfile.NamedTemporaryFile(prefix="amphora-ent-", suffix=".plist", delete=False) as ef:
+                ef.write(ent_r.stdout[xml_idx:])
+                ent_tmp = ef.name
             cs_cmd += ["--entitlements", ent_tmp]
         cs_cmd.append(path)
         try:
-            subprocess.run(cs_cmd, check=True, capture_output=True)
+            cs_res = subprocess.run(cs_cmd, capture_output=True, text=True)
+            if cs_res.returncode != 0:
+                print(f"error signing {path}: {cs_res.stderr.strip()}", file=sys.stderr)
+                return 1
         finally:
             if ent_tmp and os.path.exists(ent_tmp):
                 os.unlink(ent_tmp)

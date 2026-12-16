@@ -7,12 +7,32 @@
 # `/opt/homebrew` references.
 { pkgs, pins, root, macosLib, ccacheLib, mesaSrc }:
 let
+  P = import ../lib/path.nix;
   spec = pins.macos.mesa;
-  patchDir = root + "/patches/macos/mesa-kosmickrisp";
+  patchDir = P.dir "patches-macos-mesa" (root + "/patches/macos/mesa-kosmickrisp");
   pyEnv = pkgs.python3.withPackages (ps: [ ps.mako ps.pyyaml ps.packaging ]);
   llvmPkgs = pkgs.llvmPackages_21;
+  # Mesa's meson.build searches for libclang-cpp strictly inside `llvm-config --libdir`.
+  # Merge llvm and libclang into one prefix and wrap llvm-config so --libdir/--includedir
+  # expose both LLVM and Clang libraries/headers cleanly.
+  llvmMerged = pkgs.symlinkJoin {
+    name = "amphora-llvm-clang-21";
+    paths = [
+      llvmPkgs.llvm.dev
+      llvmPkgs.llvm.lib
+      llvmPkgs.libclang.dev
+      llvmPkgs.libclang.lib
+    ];
+  };
+  llvmConfigWrap = pkgs.writeShellScriptBin "llvm-config" ''
+    case "$*" in
+      *--libdir*) echo "${llvmMerged}/lib" ;;
+      *--includedir*) echo "${llvmMerged}/include" ;;
+      *) exec "${llvmPkgs.llvm.dev}/bin/llvm-config" "$@" ;;
+    esac
+  '';
 in
-pkgs.stdenv.mkDerivation {
+pkgs.stdenvNoCC.mkDerivation {
   pname = "amphora-macos-kosmickrisp";
   version = "main-${spec.short}";
   src = mesaSrc;
@@ -20,6 +40,9 @@ pkgs.stdenv.mkDerivation {
   __noChroot = true;
   dontFixup = true;
   dontStrip = true;
+  dontUseMesonConfigure = true;
+  dontUseNinjaBuild = true;
+  dontUseCmakeConfigure = true;
 
   patches = [
     (patchDir + "/0001-wsi-metal-keep-three-drawables.patch")
@@ -34,19 +57,23 @@ pkgs.stdenv.mkDerivation {
     pkgs.bison
     pkgs.flex
     pkgs.cmake
+    pkgs.coreutils
+    pkgs.findutils
+    pkgs.gnused
     pyEnv
-    llvmPkgs.llvm.dev
+    llvmConfigWrap
+    llvmMerged
     pkgs.spirv-tools
     pkgs.spirv-llvm-translator
-    pkgs.libclc
+    pkgs.mesa-libclc
     pkgs.ccache
   ];
 
   buildInputs = [
-    llvmPkgs.llvm
+    llvmMerged
     pkgs.spirv-tools
     pkgs.spirv-llvm-translator
-    pkgs.libclc
+    pkgs.mesa-libclc
   ];
 
   configurePhase = ''
@@ -63,23 +90,26 @@ pkgs.stdenv.mkDerivation {
     export OBJC="$WRAP/clang"
     export OBJCXX="$WRAP/clang++"
 
-    export PKG_CONFIG_PATH="${llvmPkgs.llvm.dev}/lib/pkgconfig:${pkgs.spirv-tools}/lib/pkgconfig:${pkgs.spirv-llvm-translator}/lib/pkgconfig:${pkgs.libclc}/share/pkgconfig:''${PKG_CONFIG_PATH:-}"
-    export CMAKE_PREFIX_PATH="${llvmPkgs.llvm.dev}:${pkgs.spirv-tools}:${pkgs.spirv-llvm-translator}:${pkgs.libclc}:''${CMAKE_PREFIX_PATH:-}"
+    export PATH="${llvmConfigWrap}/bin:${llvmMerged}/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+    export PKG_CONFIG_PATH="${llvmMerged}/lib/pkgconfig:${pkgs.spirv-tools}/lib/pkgconfig:${pkgs.spirv-llvm-translator}/lib/pkgconfig:${pkgs.mesa-libclc}/share/pkgconfig:''${PKG_CONFIG_PATH:-}"
+    export CMAKE_PREFIX_PATH="${llvmMerged}:${pkgs.spirv-tools}:${pkgs.spirv-llvm-translator}:${pkgs.mesa-libclc}:''${CMAKE_PREFIX_PATH:-}"
 
+    SDK_FLAGS="-isysroot $SDKROOT -I${llvmMerged}/include"
+    LINK_FLAGS="-isysroot $SDKROOT -L${llvmMerged}/lib"
     meson setup _build . \
       --prefix="$out" \
       --libdir=lib \
       --buildtype=release \
       --wrap-mode=nodownload \
       -Db_ndebug=true \
-      -Dc_args="${macosLib.commonCflags}" \
-      -Dcpp_args="${macosLib.commonCflags}" \
-      -Dobjc_args="${macosLib.commonCflags}" \
-      -Dobjcpp_args="${macosLib.commonCflags}" \
-      -Dc_link_args="${macosLib.commonLdflags}" \
-      -Dcpp_link_args="${macosLib.commonLdflags}" \
-      -Dobjc_link_args="${macosLib.commonLdflags}" \
-      -Dobjcpp_link_args="${macosLib.commonLdflags}" \
+      -Dc_args="${macosLib.commonCflags} $SDK_FLAGS" \
+      -Dcpp_args="${macosLib.commonCflags} $SDK_FLAGS" \
+      -Dobjc_args="${macosLib.commonCflags} $SDK_FLAGS" \
+      -Dobjcpp_args="${macosLib.commonCflags} $SDK_FLAGS" \
+      -Dc_link_args="${macosLib.commonLdflags} $LINK_FLAGS" \
+      -Dcpp_link_args="${macosLib.commonLdflags} $LINK_FLAGS" \
+      -Dobjc_link_args="${macosLib.commonLdflags} $LINK_FLAGS" \
+      -Dobjcpp_link_args="${macosLib.commonLdflags} $LINK_FLAGS" \
       -Dplatforms=macos \
       -Dvulkan-drivers=kosmickrisp \
       -Dgallium-drivers= \

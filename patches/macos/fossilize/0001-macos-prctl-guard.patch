@@ -1,0 +1,56 @@
+diff --git a/cli/fossilize_replay_linux.hpp b/cli/fossilize_replay_linux.hpp
+index 9c2fedb..31efc17 100644
+--- a/cli/fossilize_replay_linux.hpp
++++ b/cli/fossilize_replay_linux.hpp
+@@ -32,7 +32,9 @@
+ #include <sys/timerfd.h>
+ #include <sys/stat.h>
+ #include <sys/mman.h>
++#ifdef __linux__
+ #include <sys/prctl.h>
++#endif
+ #include <fcntl.h>
+ #include <limits.h>
+ #include <errno.h>
+@@ -563,11 +565,13 @@ bool ProcessProgress::start_child_process(vector<ProcessProgress> &siblings)
+ 
+ 		// We're the child process.
+ 		// Kill the child immediately if the parent (fossilize_replay / steam) dies.
++#ifdef __linux__
+ 		if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0)
+ 		{
+ 			LOGE("Failed to set PR_SET_PDEATHSIG, aborting child startup.\n");
+ 			_exit(EXIT_FAILURE);
+ 		}
++#endif
+ 
+ 		// Resolve race condition if parent got reaped too early.
+ 		if (getppid() != parent_pid)
+diff --git a/fossilize_external_replayer_linux.hpp b/fossilize_external_replayer_linux.hpp
+index 828ae86..791b506 100644
+--- a/fossilize_external_replayer_linux.hpp
++++ b/fossilize_external_replayer_linux.hpp
+@@ -26,7 +26,9 @@
+ #include <sys/stat.h>
+ #include <sys/socket.h>
+ #include <sys/wait.h>
++#ifdef __linux__
+ #include <sys/prctl.h>
++#endif
+ #include <fcntl.h>
+ #include <unistd.h>
+ #include <sched.h>
+@@ -969,11 +971,13 @@ bool ExternalReplayer::Impl::start(const ExternalReplayer::Options &options)
+ 	else if (new_pid == 0)
+ 	{
+ 		// Kill replayer process immediately if parent application dies.
++#ifdef __linux__
+ 		if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0)
+ 		{
+ 			LOGE("Failed to set PR_SET_PDEATHSIG, aborting child startup.\n");
+ 			_exit(1);
+ 		}
++#endif
+ 
+ 		// Resolve race condition if parent got reaped too early.
+ 		if (getppid() != parent_pid)

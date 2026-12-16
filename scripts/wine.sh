@@ -38,7 +38,7 @@ JOBS="${JOBS:-$(nproc)}"
 # project.conf target-triple, passed in by wine/wine.bst.
 TARGET="${TARGET_TRIPLE:?BuildStream must provide TARGET_TRIPLE}"
 NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-HOST_PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+HOST_PATH="$PATH"
 
 # --- ccache --------------------------------------------------------------------
 # Every compile goes through ccache. A `bst build` sandbox starts empty, so the
@@ -93,8 +93,8 @@ ccache_start() {
   # shipped, so their debug info may name another directory.
   export CCACHE_BASEDIR="$SRC" CCACHE_NOHASHDIR=1
   mkdir -p "$CCACHE_WRAP" "$CCACHE_DIR"
-  ccache_wrap gcc /usr/bin/gcc "$(gcc -print-prog-name=cc1)" "$(command -v "$(gcc -print-prog-name=as)")"
-  ccache_wrap g++ /usr/bin/g++ "$(g++ -print-prog-name=cc1plus)" "$(command -v "$(g++ -print-prog-name=as)")"
+  ccache_wrap gcc "$(command -v gcc)" "$(gcc -print-prog-name=cc1)" "$(command -v "$(gcc -print-prog-name=as)")"
+  ccache_wrap g++ "$(command -v g++)" "$(g++ -print-prog-name=cc1plus)" "$(command -v "$(g++ -print-prog-name=as)")"
   ccache_wrap android-clang "$NDK_BIN/clang"
   ccache_wrap android-clang++ "$NDK_BIN/clang++"
   # Wine runs llvm-mingw's compiler as plain `clang` from PATH, which loads the
@@ -199,7 +199,7 @@ target_env() {
 }
 
 host_env() {
-  export PATH="$HOST_PATH" CC=/usr/bin/gcc CXX=/usr/bin/g++
+  export PATH="$HOST_PATH" CC="$(command -v gcc)" CXX="$(command -v g++)"
   if [ "$CCACHE_MODE" != off ]; then
     export CC="$CCACHE_WRAP/gcc" CXX="$CCACHE_WRAP/g++"
   fi

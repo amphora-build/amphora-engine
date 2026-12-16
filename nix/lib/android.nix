@@ -138,6 +138,8 @@ let
       inherit pname version src postUnpack preConfigure;
       dontFixup = true;
       dontStrip = true;
+      dontUseMesonConfigure = true;
+      dontUseNinjaBuild = true;
       nativeBuildInputs = [
         pkgs.meson
         pkgs.ninja
@@ -194,6 +196,8 @@ let
       inherit pname version src;
       dontFixup = true;
       dontStrip = true;
+      dontUseCmakeConfigure = true;
+      dontUseNinjaBuild = true;
       nativeBuildInputs = [
         pkgs.cmake
         pkgs.ninja

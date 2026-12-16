@@ -2,8 +2,11 @@
 # Enforces scripts/check-arm64ec-unwind.py on every ARM64EC DLL at build time.
 { pkgs, pins, root, llvmMingw, dxvkSrc }:
 let
+  P = import ../lib/path.nix;
   spec = pins.common.dxvk;
-  patchDir = root + "/patches/common/dxvk";
+  patchDir = P.dir "patches-dxvk" (root + "/patches/common/dxvk");
+  d3dSh = P.file (root + "/scripts/d3d.sh");
+  checkUnwind = P.file (root + "/scripts/check-arm64ec-unwind.py");
 in
 pkgs.stdenvNoCC.mkDerivation {
   pname = "amphora-dxvk";
@@ -12,6 +15,8 @@ pkgs.stdenvNoCC.mkDerivation {
 
   dontFixup = true;
   dontStrip = true;
+  dontUseMesonConfigure = true;
+  dontUseNinjaBuild = true;
 
   nativeBuildInputs = [
     pkgs.meson
@@ -28,7 +33,12 @@ pkgs.stdenvNoCC.mkDerivation {
     (patchDir + "/dxvk-keyed-mutex-kmt-fallback.patch")
   ];
 
+  postPatch = ''
+    patchShebangs --build .
+  '';
+
   LLVM_MINGW_ROOT = "${llvmMingw}";
+  GLSLANG_ROOT = "${pkgs.glslang}";
   D3D_PREFIX = "/opt/dxvk";
   DXVK_COMMIT = spec.rev;
   DXVK_DESCRIBE = spec.describe;
@@ -42,7 +52,7 @@ pkgs.stdenvNoCC.mkDerivation {
 
   buildPhase = ''
     runHook preBuild
-    bash ${root}/scripts/d3d.sh dxvk build
+    bash ${d3dSh} dxvk build
     runHook postBuild
   '';
 
@@ -50,10 +60,10 @@ pkgs.stdenvNoCC.mkDerivation {
     runHook preInstall
     export INSTALL_ROOT="$PWD/_install"
     mkdir -p "$INSTALL_ROOT"
-    bash ${root}/scripts/d3d.sh dxvk install
+    bash ${d3dSh} dxvk install
     mkdir -p "$out"
     cp -a "$INSTALL_ROOT/opt/dxvk/." "$out/"
-    python3 ${root}/scripts/check-arm64ec-unwind.py "$out"/lib/wine/dxvk/aarch64-windows/*.dll
+    python3 ${checkUnwind} "$out"/lib/wine/dxvk/aarch64-windows/*.dll
     runHook postInstall
   '';
 }

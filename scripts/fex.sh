@@ -26,7 +26,7 @@ SRC="$PWD"
 OUT="$SRC/_amphora"
 JOBS="${JOBS:-$(nproc)}"
 NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-export PATH="$LLVM_MINGW_ROOT/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH="$LLVM_MINGW_ROOT/bin:$PATH"
 # project.conf exports the NDK compilers for every element; FEX's mingw
 # toolchain file and the NDK's own pick their compilers themselves.
 unset CC CXX AR RANLIB NM STRIP

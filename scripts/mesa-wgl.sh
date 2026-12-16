@@ -24,7 +24,7 @@ OUT="${WGL_OUT:-$SRC/_amphora}"
 JOBS="${JOBS:-$(nproc)}"
 # shellcheck disable=SC2206 # intentional word splitting of arch list
 ARCHS=(${WGL_ARCHS:-i386 arm64ec})
-export PATH="$LLVM_MINGW_ROOT/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH="$LLVM_MINGW_ROOT/bin:$PATH"
 # project.conf exports the NDK compilers for every element; meson takes PE
 # compilers from the cross file and host tools from the native file.
 unset CC CXX AR RANLIB NM STRIP CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
@@ -118,7 +118,7 @@ build() {
   mkdir -p "$OUT" "$PKG_CONFIG_LIBDIR"
   cat > "$OUT/native.txt" <<NATIVE
 [binaries]
-c = '/usr/bin/gcc'
+c = '${HOST_CC:-gcc}'
 cpp = '/usr/bin/g++'
 ar = '/usr/bin/ar'
 strip = '/usr/bin/strip'

@@ -29,7 +29,7 @@ project="${1:-}"
 SRC="$PWD"
 OUT="$SRC/_amphora"
 JOBS="${JOBS:-$(nproc)}"
-export PATH="/opt/glslang/bin:$LLVM_MINGW_ROOT/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH="${GLSLANG_ROOT:-/opt/glslang}/bin:$LLVM_MINGW_ROOT/bin:$PATH"
 # project.conf exports the NDK compilers for every element; these are PE builds.
 unset CC CXX AR RANLIB NM STRIP CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
 

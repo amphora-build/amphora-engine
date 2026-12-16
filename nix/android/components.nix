@@ -16,6 +16,9 @@ let
     src = sources.androidFex;
     dontFixup = true;
     dontStrip = true;
+    dontUseMesonConfigure = true;
+    dontUseCmakeConfigure = true;
+    dontUseNinjaBuild = true;
     nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.python3 pkgs.coreutils pkgs.findutils ];
     patches = [
       (root + "/patches/android/fex/unixlib-android.patch")
@@ -51,6 +54,9 @@ let
     src = mesaTar;
     dontFixup = true;
     dontStrip = true;
+    dontUseMesonConfigure = true;
+    dontUseCmakeConfigure = true;
+    dontUseNinjaBuild = true;
     nativeBuildInputs = [ pkgs.meson pkgs.ninja pkgs.bison pkgs.flex pkgs.pkg-config pyMesa pkgs.glslang pkgs.coreutils pkgs.findutils ];
     patches = [
       (root + "/patches/android/mesa-turnip/gralloc-fallback-qcom-ubwc-without-gmsm.patch")
@@ -88,6 +94,9 @@ let
     src = sources.androidWrapper;
     dontFixup = true;
     dontStrip = true;
+    dontUseMesonConfigure = true;
+    dontUseCmakeConfigure = true;
+    dontUseNinjaBuild = true;
     nativeBuildInputs = [ pkgs.meson pkgs.ninja pkgs.bison pkgs.flex pkgs.pkg-config pyMesa pkgs.glslang pkgs.coreutils pkgs.findutils ];
     TARGET_TRIPLE = A.targetTriple;
     ANDROID_NDK_HOME = "${androidNdk}";
@@ -113,6 +122,9 @@ let
     src = mesaTar;
     dontFixup = true;
     dontStrip = true;
+    dontUseMesonConfigure = true;
+    dontUseCmakeConfigure = true;
+    dontUseNinjaBuild = true;
     nativeBuildInputs = [ pkgs.meson pkgs.ninja pkgs.bison pkgs.flex pkgs.pkg-config pyMesa pkgs.glslang pkgs.coreutils pkgs.findutils ];
     patches = [
       (root + "/patches/android/mesa-wgl/detect-arch-mingw-arm64ec.patch")
@@ -144,6 +156,9 @@ let
     src = sources.fossilize;
     dontFixup = true;
     dontStrip = true;
+    dontUseMesonConfigure = true;
+    dontUseCmakeConfigure = true;
+    dontUseNinjaBuild = true;
     nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.python3 pkgs.coreutils pkgs.findutils ];
     patches = [
       (root + "/patches/android/fossilize/0001-android-bionic-env-and-no-libandroid.patch")
@@ -175,6 +190,9 @@ let
     src = sources.androidWine;
     dontFixup = true;
     dontStrip = true;
+    dontUseMesonConfigure = true;
+    dontUseCmakeConfigure = true;
+    dontUseNinjaBuild = true;
     nativeBuildInputs = [
       pkgs.gcc pkgs.binutils pkgs.gnumake pkgs.bison pkgs.flex pkgs.m4
       pkgs.pkg-config pkgs.python3 pkgs.perl pkgs.gettext pkgs.ccache
@@ -209,6 +227,9 @@ let
     dontUnpack = true;
     dontFixup = true;
     dontStrip = true;
+    dontUseMesonConfigure = true;
+    dontUseCmakeConfigure = true;
+    dontUseNinjaBuild = true;
     nativeBuildInputs = [ pkgs.python3 pkgs.gnutar pkgs.xz pkgs.coreutils pkgs.findutils pkgs.file ];
 
     TARGET_TRIPLE = A.targetTriple;
