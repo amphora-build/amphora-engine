@@ -10,6 +10,7 @@ on:
       - "nix/**"
       - "patches/**"
       - "scripts/**"
+      - "tools/amphora-mac/**"
       - "ci/nix/**"
       - ".github/workflows/build.yml"
   pull_request:
@@ -20,6 +21,7 @@ on:
       - "nix/**"
       - "patches/**"
       - "scripts/**"
+      - "tools/amphora-mac/**"
       - "ci/nix/**"
       - ".github/workflows/build.yml"
   workflow_dispatch:
@@ -96,7 +98,8 @@ jobs:
           while IFS= read -r p; do [ -n "$p" ] && CACHE_PATHS+=("$p"); done < <(
             nix build --no-link --print-out-paths \
               .#macos-runtime .#macos-wine .#macos-fex .#macos-kosmickrisp \
-              .#macos-fossilize .#dxvk .#vkd3d-proton .#fonts
+              .#macos-fossilize .#macos-dxmt .#macos-mullion .#amphora-mac \
+              .#dxvk .#vkd3d-proton .#fonts
           )
           NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh macos-arm64 "${CACHE_PATHS[@]}"
 
