@@ -69,8 +69,7 @@ on:
         default: auto
 
 permissions:
-  actions: write
-  contents: write
+  contents: read
 
 concurrency:
   group: build-android-nix-${{ github.ref }}
@@ -82,6 +81,10 @@ env:
 
 jobs:
   plan:
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -140,7 +143,10 @@ jobs:
 
   android-arm64:
     needs: plan
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs-on) }}
+    permissions:
+      contents: write
+    if: ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped') }}
+    runs-on: ${{ needs.plan.result == 'success' && fromJSON(needs.plan.outputs.runs-on) || 'ubuntu-24.04' }}
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v7

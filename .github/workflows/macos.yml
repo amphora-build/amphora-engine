@@ -48,11 +48,12 @@ on:
     inputs:
       macos_runner:
         description: macOS runner label (requires Xcode 27.2 / SDK build 26B118 per pins.json)
-        type: string
+        type: choice
+        options:
+          - xcode-27
         default: xcode-27
 
 permissions:
-  actions: write
   contents: read
 
 concurrency:
