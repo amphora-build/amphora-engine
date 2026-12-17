@@ -55,6 +55,7 @@ cp -a "$WINE_ROOT/bin/wineserver" "$STAGE/bin/"
 cp -a "$WINE_ROOT/lib/wine" "$STAGE/lib/"
 cp -a "$WINE_ROOT/share/wine" "$STAGE/share/"
 cp -a "$FONTS_ROOT/share/fonts" "$STAGE/share/"
+chmod -R u+w "$STAGE"
 syslibs=(
   libfreetype.so
   libgmp.so libnettle.so.8 libhogweed.so.6 libgnutls.so
@@ -88,6 +89,7 @@ cp "$TURNIP_ROOT/lib/libvulkan_freedreno.so" "$STAGE/lib/libvulkan_freedreno.so"
 cp "$WRAPPER_ROOT/lib/libvulkan_wrapper.so" "$STAGE/lib/libvulkan_wrapper.so"
 cp "$FOSSILIZE_ROOT/lib/libVkLayer_fossilize.so" "$STAGE/lib/libVkLayer_fossilize.so"
 cp "$FOSSILIZE_ROOT/bin/fossilize-replay" "$STAGE/bin/fossilize-replay"
+chmod -R u+w "$STAGE"
 # Proton's FEX_Config.json at the tag the Wine follows: FEX's global defaults.
 # The SDK points FEX_APP_CONFIG_LOCATION here; per-game values go in FEX_APP_CONFIG.
 # AppOverrides disables X87ReducedPrecision only for installers (Inno Setup's *.tmp
@@ -208,9 +210,10 @@ do
     exit 1
   fi
 done
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # Verify 100% ExtraRFETable coverage of every ARM64EC stp(x29, x30) prologue across
 # all graphics DLLs (catches LLD --gc-sections / strip regressions that drop COMDAT .pdata).
-python3 .bst/scripts/check-arm64ec-unwind.py \
+python3 "${CHECK_UNWIND_PY:-$SCRIPT_DIR/check-arm64ec-unwind.py}" \
   "$STAGE/lib/wine/dxvk/aarch64-windows/d3d8.dll" \
   "$STAGE/lib/wine/dxvk/aarch64-windows/d3d9.dll" \
   "$STAGE/lib/wine/dxvk/aarch64-windows/d3d10core.dll" \
@@ -235,7 +238,7 @@ done
 # verify every ELF's DT_NEEDED resolves cleanly, and verify Wine's SONAME_*
 # macros match what the runtime or NDK provides.
 ndk_sysroot_libs="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/$min_sdk"
-android_sys_list=.bst/scripts/android-system-libs.txt
+android_sys_list="${ANDROID_SYSTEM_LIBS_TXT:-$SCRIPT_DIR/android-system-libs.txt}"
 test -d "$ndk_sysroot_libs" || { echo "missing NDK sysroot libs dir: $ndk_sysroot_libs" >&2; exit 1; }
 test -f "$android_sys_list" || { echo "missing Android system libs snapshot: $android_sys_list" >&2; exit 1; }
 
@@ -400,6 +403,7 @@ bytes="$(find "$STAGE" -type f -printf '%s\n' | awk '{ s += $1 } END { print s }
 cat > "$STAGE/amphora-runtime.json" <<JSON
 {
   "format": 1,
+  "target": "android-arm64-bionic",
   "name": "$name",
   "abi": "arm64-v8a",
   "minSdk": $min_sdk,
@@ -467,6 +471,7 @@ tar --format=ustar --no-recursion --numeric-owner --owner=0 --group=0 \
 sha="$(cut -d' ' -f1 "$archive.sha256")"
 size="$(stat -c%s "$archive")"
 cat > "$OUTPUT_DIR/runtime.env" <<ENV
+RUNTIME_TARGET=android-arm64-bionic
 RUNTIME_NAME=$name
 RUNTIME_ARCHIVE=$name.tar.xz
 RUNTIME_SHA256=$sha

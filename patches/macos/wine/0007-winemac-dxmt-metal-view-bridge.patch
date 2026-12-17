@@ -1,0 +1,299 @@
+--- a/include/wine/gdi_driver.h	2026-12-16 12:49:41
++++ b/include/wine/gdi_driver.h	2026-12-16 12:49:41
+@@ -290,6 +290,8 @@
+ W32KAPI void client_surface_add_ref( struct client_surface *surface );
+ W32KAPI void client_surface_release( struct client_surface *surface );
+ W32KAPI void client_surface_present( struct client_surface *surface );
++W32KAPI struct client_surface *get_unused_client_surface( HWND hwnd, int format, BOOL raw );
++W32KAPI void use_window_client_surface( struct client_surface *surface, BOOL use );
+ W32KAPI void update_client_surfaces( HWND hwnd );
+ W32KAPI void detach_client_surfaces( HWND hwnd );
+ 
+--- a/dlls/win32u/win32u_private.h	2026-12-16 12:49:41
++++ b/dlls/win32u/win32u_private.h	2026-12-16 12:49:41
+@@ -351,8 +351,7 @@
+ extern void client_surface_update( struct client_surface *surface );
+ extern BOOL client_surface_set_color_space( struct client_surface *surface, VkColorSpaceKHR color_space );
+ extern BOOL client_surface_get_size( struct client_surface *surface, SIZE *virtual_size, SIZE *monitor_size );
+-extern void use_window_client_surface( struct client_surface *surface, BOOL use );
+-extern struct client_surface *get_unused_client_surface( HWND hwnd, int format, BOOL raw );
++
+ extern SIZE get_client_swapchain_size( HWND toplevel, HWND hwnd );
+ extern HICON get_window_icon_info( HWND hwnd, UINT type, HICON icon, ICONINFO *ret );
+ extern void init_startup_info(void);
+--- a/dlls/winemac.drv/macdrv.h	2026-12-16 12:49:41
++++ b/dlls/winemac.drv/macdrv.h	2026-12-16 12:49:41
+@@ -248,6 +248,7 @@
+     unsigned int        per_pixel_alpha : 1;    /* is window using per-pixel alpha? */
+     unsigned int        minimized : 1;          /* is window minimized? */
+     unsigned int        fullscreen : 1;         /* is the window visible rect fullscreen? (unrelated to native AppKit/Cocoa fullscreen) */
++    struct client_surface *external_metal_surface;
+ };
+ 
+ struct macdrv_client_surface
+--- a/dlls/winemac.drv/macdrv_cocoa.h	2026-12-16 12:49:41
++++ b/dlls/winemac.drv/macdrv_cocoa.h	2026-12-16 12:49:41
+@@ -470,6 +470,9 @@
+ extern WineMetalView *macdrv_view_create_metal_view(WineContentView *view, MTLDevice_id device);
+ extern CAMetalLayer *macdrv_view_get_metal_layer(WineMetalView *view);
+ extern void macdrv_view_release_metal_view(WineMetalView *view);
++extern WineMetalView *macdrv_view_create_external_metal_view(WineContentView *view, MTLDevice_id device);
++extern void macdrv_view_release_external_metal_view(WineMetalView *view);
++extern bool macdrv_view_has_external_metal_views(WineContentView *view);
+ extern WineMetalSwapChain_id macdrv_create_view_swapchain(WineContentView *view);
+ extern WineMetalSwapChain_id macdrv_create_offscreen_swapchain(void* hwnd, CGRect bounds);
+ extern CAMetalLayer *macdrv_swapchain_get_layer(WineMetalSwapChain_id swapchain);
+--- a/dlls/winemac.drv/cocoa_window.m	2026-12-16 12:49:41
++++ b/dlls/winemac.drv/cocoa_window.m	2026-12-16 12:49:41
+@@ -262,6 +262,7 @@
+     int backingSize[2];
+ 
+     WineMetalView *_metalView;
++    NSUInteger _externalMetalViewCount;
+     NSMutableDictionary<NSNumber*, CALayerHost*>* _caLayerHosts;
+ }
+ 
+@@ -275,6 +276,9 @@
+     - (void) wine_setBackingSize:(const int*)newBackingSize;
+ 
+     - (WineMetalView*) newMetalViewWithDevice:(id<MTLDevice>)device;
++    - (WineMetalView*) createExternalMetalViewWithDevice:(id<MTLDevice>)device;
++    - (void) releaseExternalMetalView:(WineMetalView*)view;
++    - (BOOL) hasExternalMetalViews;
+     - (void) addCALayerHostViewWithContextId:(CAContextID)contextId;
+     - (void) removeCALayerHostView:(CAContextID)contextId;
+ 
+@@ -577,6 +581,31 @@
+         return _metalView;
+     }
+ 
++    - (WineMetalView*) createExternalMetalViewWithDevice:(id<MTLDevice>)device
++    {
++        WineMetalView* view = [[WineMetalView alloc] initWithFrame:[self bounds] device:device];
++        if (!view) return nil;
++        [view setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
++        [self setAutoresizesSubviews:YES];
++        [self addSubview:view positioned:NSWindowBelow relativeTo:nil];
++        _externalMetalViewCount++;
++        [self setHidden:NO];
++        [(WineWindow*)self.window windowDidDrawContent];
++        return view;
++    }
++
++    - (void) releaseExternalMetalView:(WineMetalView*)view
++    {
++        if (_externalMetalViewCount > 0) _externalMetalViewCount--;
++        [view removeFromSuperview];
++        [view release];
++    }
++
++    - (BOOL) hasExternalMetalViews
++    {
++        return _externalMetalViewCount > 0;
++    }
++
+     - (void) addCALayerHostViewWithContextId:(CAContextID)contextId
+     {
+         if (!_caLayerHosts)
+@@ -3678,9 +3707,47 @@
+     OnMainThread(^{
+         [view removeFromSuperview];
+         [view release];
++    });
++}
++
++WineMetalView *macdrv_view_create_external_metal_view(WineContentView *view, id<MTLDevice> device)
++{
++    __block WineMetalView *metalView = nil;
++
++    if (!view) return nil;
++    OnMainThread(^{
++        metalView = [view createExternalMetalViewWithDevice:device];
++    });
++
++    return metalView;
++}
++
++void macdrv_view_release_external_metal_view(WineMetalView *view)
++{
++    OnMainThread(^{
++        NSView *superview = view.superview;
++        if ([superview isKindOfClass:[WineContentView class]])
++            [(WineContentView*)superview releaseExternalMetalView:view];
++        else
++        {
++            [view removeFromSuperview];
++            [view release];
++        }
+     });
+ }
+ 
++bool macdrv_view_has_external_metal_views(WineContentView *view)
++{
++    __block BOOL hasViews = NO;
++
++    if (!view) return false;
++    OnMainThread(^{
++        hasViews = [view hasExternalMetalViews];
++    });
++
++    return !!hasViews;
++}
++
+ @protocol WineMetalSwapChain <NSObject>
+ 
+ - (CAMetalLayer*) layer;
+--- a/dlls/winemac.drv/surface.c	2026-12-16 12:49:41
++++ b/dlls/winemac.drv/surface.c	2026-12-16 12:49:41
+@@ -178,7 +178,7 @@
+      * content in the window_surface */
+     if ((data = get_win_data(window_surface->hwnd)))
+     {
+-        if (data->client_view)
++        if (data->client_view && !macdrv_view_has_external_metal_views(data->client_view))
+         {
+             macdrv_set_view_hidden(data->client_view, TRUE);
+             data->client_view = NULL;
+--- a/dlls/winemac.drv/window.c	2026-12-16 12:49:41
++++ b/dlls/winemac.drv/window.c	2026-12-16 12:49:41
+@@ -1276,6 +1276,16 @@
+     if (!(data = get_win_data(hwnd))) return;
+ 
+     if (data->drag_event) NtSetEvent(data->drag_event, NULL);
++
++    if (data->external_metal_surface)
++    {
++        struct client_surface *surf = data->external_metal_surface;
++        data->external_metal_surface = NULL;
++        release_win_data(data);
++        use_window_client_surface(surf, FALSE);
++        client_surface_release(surf);
++        if (!(data = get_win_data(hwnd))) return;
++    }
+ 
+     destroy_cocoa_window(data);
+ 
+@@ -2183,3 +2193,123 @@
+     pthread_mutex_init(&win_data_mutex, &attr);
+     pthread_mutexattr_destroy(&attr);
+ }
++
++
++/***********************************************************************
++ *              External Metal View Bridge (DXMT / Mullion)
++ *
++ * DXMT and Mullion locate "macdrv_functions" via dlsym(RTLD_DEFAULT, ...)
++ * and expect CrossOver's macdrv_win_data layout where client_cocoa_view
++ * sits at byte offset 0x18 (upstream Wine 12 dropped cocoa_view, moving
++ * client_view to 0x10 and creating client surfaces lazily).
++ */
++struct amphora_ext_win_data
++{
++    HWND                    hwnd;               /* 0x00 */
++    WineWindow             *cocoa_window;       /* 0x08 */
++    WineContentView        *cocoa_view;         /* 0x10 */
++    WineContentView        *client_cocoa_view;  /* 0x18 */
++    struct macdrv_win_data *real_data;          /* 0x20 */
++};
++
++static struct amphora_ext_win_data *amphora_ext_get_win_data(HWND hwnd)
++{
++    struct macdrv_win_data *data;
++    struct amphora_ext_win_data *shim;
++
++    if (!(data = get_win_data(hwnd))) return NULL;
++
++    if (!data->client_view)
++    {
++        struct client_surface *surf;
++        /* Drop win_data_mutex before calling into win32u to avoid ABBA lock inversion. */
++        release_win_data(data);
++        surf = get_unused_client_surface(hwnd, 0, FALSE);
++        if (surf)
++        {
++            use_window_client_surface(surf, TRUE);
++            if ((data = get_win_data(hwnd)))
++            {
++                if (data->external_metal_surface)
++                {
++                    struct client_surface *old = data->external_metal_surface;
++                    data->external_metal_surface = surf;
++                    release_win_data(data);
++                    use_window_client_surface(old, FALSE);
++                    client_surface_release(old);
++                    data = get_win_data(hwnd);
++                }
++                else
++                {
++                    data->external_metal_surface = surf;
++                }
++            }
++            else
++            {
++                use_window_client_surface(surf, FALSE);
++                client_surface_release(surf);
++                return NULL;
++            }
++        }
++        else
++        {
++            if (!(data = get_win_data(hwnd))) return NULL;
++        }
++    }
++
++    if (!data)
++        return NULL;
++
++    /* DXMT/Mullion do not null-check get_win_data before loading client_cocoa_view
++     * at offset 0x18, but they do null-check macdrv_view_create_metal_view and then
++     * call release_win_data. Return a valid shim with NULL client_cocoa_view when
++     * client_view is unavailable so the caller degrades gracefully without SIGSEGV. */
++    shim = calloc(1, sizeof(*shim));
++    if (!shim)
++    {
++        release_win_data(data);
++        return NULL;
++    }
++    shim->hwnd = data->hwnd;
++    shim->cocoa_window = data->cocoa_window;
++    shim->cocoa_view = data->client_view;
++    shim->client_cocoa_view = data->client_view;
++    shim->real_data = data;
++    return shim;
++}
++
++static void amphora_ext_release_win_data(struct amphora_ext_win_data *shim)
++{
++    if (!shim) return;
++    if (shim->real_data) release_win_data(shim->real_data);
++    free(shim);
++}
++
++struct amphora_macdrv_functions
++{
++    void (*macdrv_init_display_devices)(BOOL);
++    struct amphora_ext_win_data *(*get_win_data)(HWND hwnd);
++    void (*release_win_data)(struct amphora_ext_win_data *data);
++    WineWindow *(*macdrv_get_cocoa_window)(HWND hwnd, bool require_on_screen);
++    MTLDevice_id (*macdrv_create_metal_device)(void);
++    void (*macdrv_release_metal_device)(MTLDevice_id d);
++    WineMetalView *(*macdrv_view_create_metal_view)(WineContentView *v, MTLDevice_id d);
++    CAMetalLayer *(*macdrv_view_get_metal_layer)(WineMetalView *v);
++    void (*macdrv_view_release_metal_view)(WineMetalView *v);
++    void *on_main_thread;
++};
++
++__attribute__((visibility("default")))
++const struct amphora_macdrv_functions macdrv_functions =
++{
++    .macdrv_init_display_devices = NULL,
++    .get_win_data = amphora_ext_get_win_data,
++    .release_win_data = amphora_ext_release_win_data,
++    .macdrv_get_cocoa_window = macdrv_get_cocoa_window,
++    .macdrv_create_metal_device = macdrv_create_metal_device,
++    .macdrv_release_metal_device = macdrv_release_metal_device,
++    .macdrv_view_create_metal_view = macdrv_view_create_external_metal_view,
++    .macdrv_view_get_metal_layer = macdrv_view_get_metal_layer,
++    .macdrv_view_release_metal_view = macdrv_view_release_external_metal_view,
++    .on_main_thread = NULL,
++};

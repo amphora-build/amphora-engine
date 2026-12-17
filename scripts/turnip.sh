@@ -26,7 +26,7 @@ OUT="$SRC/_amphora"
 JOBS="${JOBS:-$(nproc)}"
 API="${TARGET##*android}"
 NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-export PATH="/opt/glslang/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH="${GLSLANG_ROOT:-/opt/glslang}/bin:$PATH"
 # project.conf exports the NDK compilers for every element; meson takes them
 # from the cross file, and the generators it runs on the build machine must
 # not pick them up.
@@ -64,10 +64,10 @@ endian = 'little'
 CROSS
   cat > "$OUT/native.txt" <<NATIVE
 [binaries]
-c = '/usr/bin/gcc'
-cpp = '/usr/bin/g++'
-ar = '/usr/bin/ar'
-strip = '/usr/bin/strip'
+c = '$(command -v gcc)'
+cpp = '$(command -v g++)'
+ar = '$(command -v ar)'
+strip = '$(command -v strip)'
 NATIVE
 
   meson setup "$OUT/build" "$SRC" \
@@ -99,7 +99,7 @@ install_tree() {
   test -f "$so" || { echo "missing from the Mesa install: lib/libvulkan_freedreno.so" >&2; exit 1; }
   find "$root" -mindepth 1 ! -path "$root/lib" ! -path "$so" -delete
   # The patches the element applied, by content: part of what the runtime is named after.
-  patches="$(find "$SRC/.bst/patches" -type f -name '*.patch' | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-8)"
+  patches="$(find "${PATCHES_DIR:-$SRC/.bst/patches}" -type f -name '*.patch' | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-8)"
   printf 'MESA_VERSION=%s\nMESA_PATCHES=%s\n' "$MESA_VERSION" "$patches" > "$root/amphora-turnip.env"
 
   # What Wine's Android driver looks up.

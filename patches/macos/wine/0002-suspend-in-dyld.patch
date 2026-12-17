@@ -1,0 +1,63 @@
+ntdll: Don't mistake dyld for user code when suspending a thread on ARM64 macOS.
+
+dyld runs on a stack of its own. When SIGUSR1 interrupted a thread in there, its stack
+pointer was outside the kernel stack, so usr1_handler took it for user code. dyld isn't
+in the EC code bitmap either, so restore_context then took it for emulated x86_64 code,
+and wrote a CONTEXT to dyld's write-protected stack from inside the signal handler. The
+thread was aborted with "nested exception on signal stack", which killed CEF 158.
+
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1513,6 +1513,25 @@
+ }
+ 
+ 
++/***********************************************************************
++ *           is_inside_host_stack
++ *
++ * Check if a signal interrupted host code on a stack that Wine doesn't know about. On
++ * macOS, dyld runs on a stack of its own, so a thread loading a library is neither on
++ * its kernel stack nor in user code. The custom x18 ABI is only enabled in user code.
++ */
++static BOOL is_inside_host_stack( struct thread_data *data, const ucontext_t *sigcontext )
++{
++#ifdef __APPLE__
++    return !((uintptr_t)sigcontext->uc_link & 0x1) &&
++           !is_inside_signal_stack( data, (void *)SP_sig(sigcontext) ) &&
++           !is_inside_syscall( data, SP_sig(sigcontext) );
++#else
++    return FALSE;
++#endif
++}
++
++
+ /**********************************************************************
+  *		usr1_handler
+  *
+@@ -1524,6 +1543,7 @@
+     struct thread_data *data = init_handler( sigcontext );
+     CHPE_V2_CPU_AREA_INFO *chpe;
+     CONTEXT context;
++    BOOL host_stack = is_inside_host_stack( data, sigcontext );
+ 
+     extern const ULONG_PTR __wine_syscall_dispatcher_kernel_stack_ptr;
+     extern const ULONG_PTR __wine_syscall_dispatcher_user_stack;
+@@ -1571,7 +1591,7 @@
+             arm64_thread_data( data )->suspend_pending = TRUE;
+         }
+     }
+-    else if (is_inside_syscall( data, SP_sig(sigcontext) ))
++    else if (host_stack || is_inside_syscall( data, SP_sig(sigcontext) ))
+     {
+         context.ContextFlags = CONTEXT_FULL | CONTEXT_ARM64_X18 | CONTEXT_EXCEPTION_REQUEST;
+         NtGetContextThread( GetCurrentThread(), &context );
+@@ -1586,7 +1606,8 @@
+         restore_context( data, &context, sigcontext );
+         return;
+     }
+-    leave_handler( data, sigcontext );
++    /* leave_handler would enable the custom x18 ABI for host code */
++    if (!host_stack) leave_handler( data, sigcontext );
+ }
+ 
+ 

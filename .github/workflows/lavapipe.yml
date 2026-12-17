@@ -1,141 +1,229 @@
 # Build Mesa Lavapipe (software Vulkan Android HAL: libvulkan_lvp.so +
 # vulkan.lvp.so) with static Android aarch64 LLVM 20.1.8 and static libdrm,
 # for Amphora's cloud device-smoke CI (ReDroid 15). Never included in
-# runtime.bst or device Releases (release runtimes use Turnip only, D4).
+# android-runtime or device Releases (release runtimes use Turnip/Wrapper, D4).
 name: lavapipe
 
 on:
   push:
     branches: [main]
     paths:
-    - "elements/mesa/lavapipe.bst"
-    - "elements/mesa/patches-lvp/**"
-    - "elements/mesa/glslang.bst"
-    - "elements/libs/llvm.bst"
-    - "elements/libs/libdrm.bst"
-    - "elements/sdk/toolchain.bst"
-    - "elements/buildstream-sdk.bst"
-    - "scripts/lavapipe.sh"
-    - "scripts/llvm.sh"
-    - "ci/cache/**"
-    - "ci/setup/**"
-    - "project.conf"
-    - "bst"
-    - ".github/actions/setup-buildstream/**"
-    - ".github/workflows/lavapipe.yml"
+      - "flake.nix"
+      - "flake.lock"
+      - "pins.json"
+      - "nix/android/components.nix"
+      - "nix/android/libs.nix"
+      - "nix/lib/android.nix"
+      - "patches/android/mesa-lavapipe/**"
+      - "scripts/lavapipe.sh"
+      - "scripts/llvm.sh"
+      - "ci/nix/plan-runner.sh"
+      - ".github/workflows/lavapipe.yml"
   pull_request:
     paths:
-    - "elements/mesa/lavapipe.bst"
-    - "elements/mesa/patches-lvp/**"
-    - "elements/mesa/glslang.bst"
-    - "elements/libs/llvm.bst"
-    - "elements/libs/libdrm.bst"
-    - "elements/sdk/toolchain.bst"
-    - "elements/buildstream-sdk.bst"
-    - "scripts/lavapipe.sh"
-    - "scripts/llvm.sh"
-    - "ci/cache/**"
-    - "ci/setup/**"
-    - "project.conf"
-    - "bst"
-    - ".github/actions/setup-buildstream/**"
-    - ".github/workflows/lavapipe.yml"
+      - "flake.nix"
+      - "flake.lock"
+      - "pins.json"
+      - "nix/android/components.nix"
+      - "nix/android/libs.nix"
+      - "nix/lib/android.nix"
+      - "patches/android/mesa-lavapipe/**"
+      - "scripts/lavapipe.sh"
+      - "scripts/llvm.sh"
+      - "ci/nix/plan-runner.sh"
+      - ".github/workflows/lavapipe.yml"
   workflow_dispatch:
-  # Keep the LLVM 20.1.8 snapshot cache alive past GitHub's 7-day eviction.
-  schedule:
-  - cron: "47 3 * * 2"
+    inputs:
+      runner:
+        description: Runner selection (auto routes uncached LLVM/Lavapipe builds to Blacksmith 16vCPU)
+        type: choice
+        options:
+          - auto
+          - ubuntu-24.04
+          - blacksmith-16vcpu-ubuntu-2404
+          - blacksmith-32vcpu-ubuntu-2404
+        default: auto
+      release_tag:
+        description: Optional immutable GitHub Release tag to publish Lavapipe HAL assets (e.g. lavapipe-mesa-26.3.1-v2)
+        type: string
+        default: ""
 
 permissions:
   actions: write
-  contents: read
+  contents: write
 
 concurrency:
-  group: lavapipe-${{ github.ref }}
+  group: lavapipe-nix-${{ github.ref }}
   cancel-in-progress: true
 
 env:
-  SNAPSHOT_PREFIX: bst-lavapipe-v1-
-  SNAPSHOT_DIR: ~/.cache/amphora-lavapipe-snapshot
+  R2_BUCKET: amphora-nix-cache
+  HEAVY_RUNNER: blacksmith-16vcpu-ubuntu-2404
 
 jobs:
-  lavapipe:
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 15
+    outputs:
+      runs-on: ${{ steps.probe.outputs.runs-on || steps.gate.outputs.runs-on || '"ubuntu-24.04"' }}
+      use-heavy: ${{ steps.probe.outputs.use-heavy || steps.gate.outputs.use-heavy || 'false' }}
     steps:
-    - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-    - uses: ./.github/actions/setup-buildstream
+      - name: Check trust boundary and runner override
+        id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_REPO: ${{ github.repository }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
+          RUNNER_INPUT: ${{ inputs.runner || 'auto' }}
+          COMMIT_MSG: ${{ github.event.head_commit.message || '' }}
+        run: bash ci/nix/plan-runner.sh gate
 
-    - name: Snapshot key
-      id: key
-      run: echo "key=${SNAPSHOT_PREFIX}$(./bst --no-colors show --deps none --format '%{full-key}' mesa/lavapipe.bst)" >> "$GITHUB_OUTPUT"
+      - name: Install Determinate Nix for dry-run cache probe
+        if: steps.gate.outputs.need-probe == 'true'
+        run: bash ci/nix/setup-host.sh
 
-    - name: Restore snapshot
-      id: restore
-      uses: actions/cache/restore@v6
-      with:
-        path: ${{ env.SNAPSHOT_DIR }}
-        key: ${{ steps.key.outputs.key }}
-        restore-keys: ${{ env.SNAPSHOT_PREFIX }}
+      - name: Configure R2 substituter for dry-run cache probe
+        if: steps.gate.outputs.need-probe == 'true'
+        env:
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${R2_PUBLIC_URL:-}" ]; then
+            echo "NIX_EXTRA_SUBSTITUTER=${R2_PUBLIC_URL%/}" >> "$GITHUB_ENV"
+          elif [ -n "${R2_ENDPOINT:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            sudo mkdir -p /root/.aws
+            umask 077
+            printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\nregion = auto\n' \
+              "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" | sudo tee /root/.aws/credentials >/dev/null
+            sudo chmod 600 /root/.aws/credentials
+            touch "$RUNNER_TEMP/nix-daemon-aws-creds"
+            echo "NIX_EXTRA_SUBSTITUTER=s3://${R2_BUCKET}?endpoint=${R2_ENDPOINT}&region=auto" >> "$GITHUB_ENV"
+          fi
 
-    - name: Import snapshot
-      if: steps.restore.outputs.cache-matched-key != ''
-      run: bash ci/cache/snapshot.sh import "$SNAPSHOT_DIR"
+      - name: Probe exact Nix cache misses for android-lavapipe
+        id: probe
+        if: steps.gate.outputs.need-probe == 'true'
+        run: bash ci/nix/plan-runner.sh probe .#android-lavapipe
 
-    - name: Build Lavapipe
-      id: build
-      run: |
-        ./bst build mesa/lavapipe.bst
-        rm -rf out/lavapipe
-        ./bst artifact checkout mesa/lavapipe.bst --directory out/lavapipe
-        cat out/lavapipe/opt/lavapipe/lavapipe-info.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Cleanup ephemeral nix-daemon R2 credentials
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/nix-daemon-aws-creds" ]; then
+            sudo rm -f /root/.aws/credentials
+            rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
+          fi
 
-    - name: Export snapshot
-      id: export
-      if: >-
-        always() && github.ref == 'refs/heads/main' &&
-        steps.restore.outputs.cache-hit != 'true' && steps.build.outcome != 'skipped'
-      run: |
-        key="${{ steps.key.outputs.key }}"
-        if [ "${{ steps.build.outcome }}" != success ]; then
-          key="$key-partial-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-        fi
-        bash ci/cache/snapshot.sh export "$SNAPSHOT_DIR" --target mesa/lavapipe.bst | tee -a "$GITHUB_STEP_SUMMARY"
-        echo "key=$key" >> "$GITHUB_OUTPUT"
+  lavapipe:
+    needs: plan
+    runs-on: ${{ fromJSON(needs.plan.outputs.runs-on) }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
 
-    - name: Save snapshot
-      id: save
-      if: always() && steps.export.outcome == 'success'
-      uses: actions/cache/save@v6
-      with:
-        path: ${{ env.SNAPSHOT_DIR }}
-        key: ${{ steps.export.outputs.key }}
+      - name: Ensure Determinate Nix + ccache
+        run: bash ci/nix/setup-host.sh
 
-    - name: Keep only the newest snapshot
-      if: steps.build.outcome == 'success' && steps.save.outcome == 'success'
-      continue-on-error: true
-      env:
-        GH_TOKEN: ${{ github.token }}
-        GH_REPO: ${{ github.repository }}
-        KEEP_KEY: ${{ steps.export.outputs.key }}
-      run: |
-        caches="$(gh cache list --ref refs/heads/main --key "$SNAPSHOT_PREFIX" --limit 100 --json id,key)"
-        if ! echo "$caches" | jq -e --arg keep "$KEEP_KEY" 'any(.[]; .key == $keep)' >/dev/null; then
-          echo "Saved snapshot $KEEP_KEY not yet visible in cache list; skipping prune."
-          exit 0
-        fi
-        echo "$caches" | jq -r --arg keep "$KEEP_KEY" '.[] | select(.key != $keep) | .id' |
-          while read -r id; do
-            [ -n "$id" ] && gh api --method DELETE "repos/$GH_REPO/actions/caches/$id" || true
-          done
+      - name: Configure R2 substituter for nix-daemon
+        env:
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${R2_PUBLIC_URL:-}" ]; then
+            echo "NIX_EXTRA_SUBSTITUTER=${R2_PUBLIC_URL%/}" >> "$GITHUB_ENV"
+          elif [ -n "${R2_ENDPOINT:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            sudo mkdir -p /root/.aws
+            umask 077
+            printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\nregion = auto\n' \
+              "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" | sudo tee /root/.aws/credentials >/dev/null
+            sudo chmod 600 /root/.aws/credentials
+            touch "$RUNNER_TEMP/nix-daemon-aws-creds"
+            echo "NIX_EXTRA_SUBSTITUTER=s3://${R2_BUCKET}?endpoint=${R2_ENDPOINT}&region=auto" >> "$GITHUB_ENV"
+          fi
 
-    - name: Upload Lavapipe artifact
-      uses: actions/upload-artifact@v7
-      with:
-        name: mesa-lavapipe-android-arm64
-        path: |
-          out/lavapipe/opt/lavapipe/lib/libvulkan_lvp.so
-          out/lavapipe/opt/lavapipe/lib/vulkan.lvp.so
-          out/lavapipe/opt/lavapipe/lavapipe-info.txt
-        if-no-files-found: error
-        retention-days: 14
+      - name: Build Android Lavapipe HAL
+        run: |
+          set -euo pipefail
+          NIX_ARGS=(build .#android-lavapipe --print-build-logs)
+          if [ -n "${NIX_EXTRA_SUBSTITUTER:-}" ]; then
+            NIX_ARGS+=(--option extra-substituters "$NIX_EXTRA_SUBSTITUTER")
+          fi
+          nix "${NIX_ARGS[@]}"
+          cat result/lavapipe-info.txt | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup ephemeral nix-daemon R2 credentials
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/nix-daemon-aws-creds" ]; then
+            sudo rm -f /root/.aws/credentials
+            rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
+          fi
+
+      - name: Push Lavapipe + LLVM closure to R2 (prune on main only)
+        if: >-
+          github.event_name != 'schedule' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          NIX_CACHE_SIGNING_KEY: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+          IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NIX_CACHE_SIGNING_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
+            echo "::notice::R2 cache secrets are not configured; skipping Lavapipe cache push."
+            exit 0
+          fi
+          KEY_FILE="$RUNNER_TEMP/nix-cache-key.pem"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s\n' "$NIX_CACHE_SIGNING_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          CACHE_PATHS=()
+          while IFS= read -r p; do [ -n "$p" ] && CACHE_PATHS+=("$p"); done < <(
+            nix build --no-link --print-out-paths .#android-lavapipe .#android-llvm
+          )
+          PUSH_ARGS=()
+          if [ "$IS_MAIN" != "true" ]; then
+            PUSH_ARGS+=(--no-prune)
+          fi
+          if command -v aws >/dev/null 2>&1; then
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" android-lavapipe "${CACHE_PATHS[@]}"
+          else
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" nix shell nixpkgs#awscli2 -c bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" android-lavapipe "${CACHE_PATHS[@]}"
+          fi
+
+      - name: Upload Lavapipe artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: mesa-lavapipe-android-arm64
+          path: |
+            result/lib/libvulkan_lvp.so
+            result/lib/vulkan.lvp.so
+            result/lavapipe-info.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish Lavapipe Release (on explicit release_tag)
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::Lavapipe release tag '$RELEASE_TAG' already exists; choose a new immutable tag." >&2
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "$RELEASE_TAG" \
+            --notes "Android aarch64 Mesa Lavapipe software Vulkan HAL for cloud device-smoke CI (built via Nix from ${GITHUB_SHA})." \
+            result/lib/libvulkan_lvp.so result/lib/vulkan.lvp.so result/lavapipe-info.txt

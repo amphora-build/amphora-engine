@@ -17,11 +17,13 @@ OUT="$SRC/_amphora"
 JOBS="${JOBS:-$(nproc)}"
 API="${TARGET##*android}"
 NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-export PATH="/opt/glslang/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH="${GLSLANG_ROOT:-/opt/glslang}/bin:$PATH"
 unset CC CXX AR RANLIB NM STRIP CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
-# Only see target static libraries staged at /opt/android-sysroot (libdrm).
-export PKG_CONFIG_SYSROOT_DIR=/opt/android-sysroot
-export PKG_CONFIG_LIBDIR=/opt/android-sysroot/usr/lib/pkgconfig
+# Only see target static libraries staged at ANDROID_SYSROOT (libdrm).
+ANDROID_SYSROOT="${ANDROID_SYSROOT:-/opt/android-sysroot}"
+export PKG_CONFIG_SYSROOT_DIR="$ANDROID_SYSROOT"
+export PKG_CONFIG_LIBDIR="$ANDROID_SYSROOT/usr/lib/pkgconfig"
+export PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1
 unset PKG_CONFIG_PATH
 
 build() {
@@ -37,7 +39,7 @@ cpp = '$NDK_BIN/$TARGET-clang++'
 ar = '$NDK_BIN/llvm-ar'
 strip = '$NDK_BIN/llvm-strip'
 pkg-config = 'pkg-config'
-llvm-config = '/opt/android-llvm/bin/llvm-config'
+llvm-config = '${ANDROID_LLVM_ROOT:-/opt/android-llvm}/bin/llvm-config'
 
 [built-in options]
 c_link_args = ['-Wl,-z,max-page-size=16384']
@@ -54,10 +56,10 @@ endian = 'little'
 CROSS
   cat > "$OUT/native.txt" <<NATIVE
 [binaries]
-c = '/usr/bin/gcc'
-cpp = '/usr/bin/g++'
-ar = '/usr/bin/ar'
-strip = '/usr/bin/strip'
+c = '$(command -v gcc)'
+cpp = '$(command -v g++)'
+ar = '$(command -v ar)'
+strip = '$(command -v strip)'
 NATIVE
 
   meson setup "$OUT/build" "$SRC" \

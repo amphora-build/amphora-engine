@@ -1,0 +1,325 @@
+diff --git a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+index 09828be..46bfe80 100644
+--- a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
++++ b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+@@ -636,27 +636,29 @@ void Arm64Emitter::PopCalleeSavedRegisters() {
+ 
+ void Arm64Emitter::FillSpecialRegs(ARMEmitter::Register TmpReg, ARMEmitter::Register TmpReg2, const FillSpecialRegsOptions& Options) {
+ #ifndef VIXL_SIMULATOR
+-  if (EmitterCTX->HostFeatures.SupportsAFP) {
+-    // Enable AFP features when filling JIT state.
++  if (Options.SetAFP && EmitterCTX->HostFeatures.SupportsAFP) {
++    // Enable AFP features when filling JIT state, eliding the serializing
++    // MSR FPCR if the target bits already match (zero NZCV clobber).
++    ARMEmitter::ForwardLabel l_AFPDone;
+     mrs(TmpReg, ARMEmitter::SystemRegister::FPCR);
+ 
+-    // Enable FPCR.NEP and FPCR.AH
+-    // NEP(2): Changes ASIMD scalar instructions to insert in to the lower bits of the destination.
+-    // AH(1):  Changes NaN behaviour in some instructions. Specifically fmin, fmax.
+-    //
+-    // Additional interesting AFP bits:
+-    // FIZ(0): Flush Inputs to Zero
+-    orr(ARMEmitter::Size::i64Bit, TmpReg, TmpReg,
+-        (1U << 2) |   // NEP
+-          (1U << 1)); // AH
+-
+     if (Options.SetFIZ) {
+-      // Insert MXCSR.DAZ in to FIZ
++      // Desired low 3 bits: NEP(2)=1, AH(1)=1, FIZ(0)=MXCSR.DAZ(bit 6)
+       ldr(TmpReg2.W(), STATE.R(), offsetof(FEXCore::Core::CPUState, mxcsr));
+-      bfxil(ARMEmitter::Size::i64Bit, TmpReg, TmpReg2, 6, 1);
++      ubfx(ARMEmitter::Size::i64Bit, TmpReg2, TmpReg2, 6, 1);
++      orr(ARMEmitter::Size::i64Bit, TmpReg2, TmpReg2, (1U << 2) | (1U << 1));
++      eor(ARMEmitter::Size::i64Bit, TmpReg2, TmpReg2, TmpReg);
++      and_(ARMEmitter::Size::i64Bit, TmpReg2, TmpReg2, 7U);
++      (void)cbz(ARMEmitter::Size::i64Bit, TmpReg2, &l_AFPDone);
++      eor(ARMEmitter::Size::i64Bit, TmpReg, TmpReg, TmpReg2);
++      msr(ARMEmitter::SystemRegister::FPCR, TmpReg);
++    } else {
++      orr(ARMEmitter::Size::i64Bit, TmpReg2, TmpReg, (1U << 2) | (1U << 1));
++      eor(ARMEmitter::Size::i64Bit, TmpReg, TmpReg, TmpReg2);
++      (void)cbz(ARMEmitter::Size::i64Bit, TmpReg, &l_AFPDone);
++      msr(ARMEmitter::SystemRegister::FPCR, TmpReg2);
+     }
+-
+-    msr(ARMEmitter::SystemRegister::FPCR, TmpReg);
++    (void)Bind(&l_AFPDone);
+   }
+ #endif
+ 
+@@ -681,21 +683,23 @@ void Arm64Emitter::FillSpecialRegs(ARMEmitter::Register TmpReg, ARMEmitter::Regi
+ void Arm64Emitter::SpillStaticRegs(ARMEmitter::Register TmpReg, SpillStaticRegOptions Options) {
+ #ifndef VIXL_SIMULATOR
+   if (EmitterCTX->HostFeatures.SupportsAFP) {
+-    // Disable AFP features when spilling registers.
+-    //
+-    // Disable FPCR.NEP and FPCR.AH and FPCR.FIZ
+-    // NEP(2): Changes ASIMD scalar instructions to insert in to the lower bits of the destination.
+-    // AH(1):  Changes NaN behaviour in some instructions. Specifically fmin, fmax.
+-    //         Also interacts with RPRES to change reciprocal/rsqrt precision from 8-bit mantissa to 12-bit.
+-    //
+-    // Additional interesting AFP bits:
+-    // FIZ(0): Flush Inputs to Zero
++    // Disable AFP features (NEP|AH|FIZ) only if any bit is currently set,
++    // avoiding a serializing MSR FPCR on Apple Silicon when leaving non-FP JIT code.
++    // Uses tbnz/b to avoid clobbering NZCV before it is spilled below.
++    ARMEmitter::ForwardLabel l_ClearAFP;
++    ARMEmitter::ForwardLabel l_SkipAFP;
+     mrs(TmpReg, ARMEmitter::SystemRegister::FPCR);
++    (void)tbnz(TmpReg, 2, &l_ClearAFP);
++    (void)tbnz(TmpReg, 1, &l_ClearAFP);
++    (void)tbnz(TmpReg, 0, &l_ClearAFP);
++    (void)b(&l_SkipAFP);
++    (void)Bind(&l_ClearAFP);
+     bic(ARMEmitter::Size::i64Bit, TmpReg, TmpReg,
+         (1U << 2) |   // NEP
+           (1U << 1) | // AH
+           (1U << 0)); // FIZ
+     msr(ARMEmitter::SystemRegister::FPCR, TmpReg);
++    (void)Bind(&l_SkipAFP);
+   }
+ #endif
+ 
+@@ -823,7 +827,7 @@ void Arm64Emitter::FillStaticRegs(FillStaticRegOptions Options) {
+     msr(ARMEmitter::SystemRegister::NZCV, TmpReg);
+   }
+ 
+-  FillSpecialRegs(TmpReg, TmpReg2, {.SetFIZ = true, .SetPredRegs = Options.FPRs});
++  FillSpecialRegs(TmpReg, TmpReg2, {.SetFIZ = true, .SetPredRegs = Options.FPRs, .SetAFP = Options.SetAFP});
+ 
+   if (Options.FPRs) {
+     if (EmitterCTX->HostFeatures.SupportsAVX() && EmitterCTX->HostFeatures.SupportsSVE256()) {
+diff --git a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h
+index 02d22e1..bf65ae5 100644
+--- a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h
++++ b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h
+@@ -142,6 +142,10 @@ protected:
+     // with certain canned values that accelerate some operations. Will (obviously)
+     // not load predicates, even if set to true, on host systems that do not support SVE.
+     bool SetPredRegs {};
++
++    // Whether or not to eagerly enable AFP bits (FPCR.NEP/AH/FIZ).
++    // Set to false on JIT dispatch entries where Lazy AFP enables them per FP block.
++    bool SetAFP {true};
+   };
+   void FillSpecialRegs(ARMEmitter::Register TmpReg, ARMEmitter::Register TmpReg2, const FillSpecialRegsOptions& Options);
+ 
+@@ -163,6 +167,7 @@ protected:
+     uint32_t FPRFillMask {~0U};
+     bool FPRs {true};
+     bool NZCV {true};
++    bool SetAFP {true};
+   };
+ 
+   void SpillStaticRegs(ARMEmitter::Register TmpReg, SpillStaticRegOptions Options);
+diff --git a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+index c61b4a6..bc2ece2 100644
+--- a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+@@ -90,7 +90,7 @@ void Dispatcher::EmitDispatcher() {
+   ARMEmitter::ForwardLabel CompileSingleStep;
+   AbsoluteLoopTopAddressFillSRA = GetCursorAddress<uint64_t>();
+ 
+-  FillStaticRegs();
++  FillStaticRegs({.SetAFP = false});
+   ldr(RipReg, STATE_PTR(CpuStateFrame, State.rip));
+   (void)cbnz(ARMEmitter::Size::i32Bit, ENTRY_FILL_SRA_SINGLE_INST_REG, &CompileSingleStep);
+ 
+@@ -101,7 +101,7 @@ void Dispatcher::EmitDispatcher() {
+ 
+   AbsoluteLoopTopAddressEnterECFillSRA = GetCursorAddress<uint64_t>();
+   ldr(STATE, EC_ENTRY_CPUAREA_REG, CPU_AREA_EMULATOR_DATA_OFFSET);
+-  FillStaticRegs();
++  FillStaticRegs({.SetAFP = false});
+ 
+   ldr(RipReg, STATE_PTR(CpuStateFrame, State.rip));
+   // Force a single instruction block if ENTRY_FILL_SRA_SINGLE_INST_REG is nonzero entering the JIT, used for inline SMC handling.
+@@ -122,7 +122,7 @@ void Dispatcher::EmitDispatcher() {
+ 
+   ldr(REG_CALLRET_SP, STATE_PTR(CpuStateFrame, State.callret_sp));
+ 
+-  FillSpecialRegs(TMP1, TMP2, {.SetFIZ = false, .SetPredRegs = true});
++  FillSpecialRegs(TMP1, TMP2, {.SetFIZ = false, .SetPredRegs = true, .SetAFP = false});
+ 
+   // As ARM64EC uses this as an entrypoint for both guest calls and host returns, opportunistically try to return
+   // using the call-ret stack to avoid unbalancing it.
+@@ -486,7 +486,7 @@ void Dispatcher::EmitDispatcher() {
+     str(ARMEmitter::XReg::x1, STATE_PTR(CpuStateFrame, State.rip));
+ 
+     // load static regs
+-    FillStaticRegs();
++    FillStaticRegs({.SetAFP = false});
+     stp<ARMEmitter::IndexType::PRE>(ARMEmitter::XReg::zr, ARMEmitter::XReg::zr, REG_CALLRET_SP, -0x10);
+ 
+     // Now go back to the regular dispatcher loop
+@@ -548,6 +548,7 @@ void Dispatcher::EmitDispatcher() {
+     FillStaticRegs({
+       .OptionalReg = ARMEmitter::Reg::r1,
+       .OptionalReg2 = ARMEmitter::Reg::r2,
++      .SetAFP = false,
+     });
+ 
+     // Now the registers we've spilled are back in their original host registers
+@@ -606,7 +607,7 @@ void Dispatcher::EmitDispatcher() {
+       Res1 = TMP2;
+     }
+ 
+-    FillStaticRegs();
++    FillStaticRegs({.SetAFP = false});
+ 
+     // Results need to be moved to 32-bit EAX, ECX, EBX, EDX.
+     mov(ARMEmitter::Size::i32Bit, RAXReg, Res0);
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+index 20b983a..251d4f3 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -804,7 +804,7 @@ void Arm64JITCore::EmitSuspendInterruptCheck() {
+   }
+ }
+ 
+-void Arm64JITCore::EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF) {
++void Arm64JITCore::EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF, bool EnableAFP) {
+   // Get the address of the JITCodeHeader and store in to the core state.
+   // Two instruction cost, each 1 cycle.
+   adr_OrRestart(TMP1, &HeaderLabel);
+@@ -814,6 +814,12 @@ void Arm64JITCore::EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool C
+     EmitTFCheck();
+   }
+ 
++  if (EnableAFP && HostSupportsAFP) {
++    // Lazy AFP: enable FPCR.NEP|AH and FIZ=MXCSR.DAZ only on entry to FP/vector code,
++    // eliding MSR FPCR when already enabled (zero NZCV clobber).
++    FillSpecialRegs(TMP1, TMP2, {.SetFIZ = true, .SetPredRegs = false, .SetAFP = true});
++  }
++
+   if (SpillSlots) {
+     const auto TotalSpillSlotsSize = SpillSlots * MaxSpillSlotSize;
+ 
+@@ -942,11 +948,39 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
+   PendingTargetLabel = nullptr;
+   PendingCallReturnTargetLabel = nullptr;
+ 
++  auto CheckBlockUsesFP = [&](FEXCore::IR::OrderedNode* BNode) -> bool {
++    for (auto [CodeNode, IROp] : IR->GetCode(BNode)) {
++      if (IsFPR(CodeNode) || IROp->Op == IR::OP_SETROUNDINGMODE || IROp->Op == IR::OP_PUSHROUNDINGMODE ||
++          IROp->Op == IR::OP_POPROUNDINGMODE || IROp->Op == IR::OP_GETROUNDINGMODE) {
++        return true;
++      }
++      const auto NumArgs = FEXCore::IR::GetArgs(IROp->Op);
++      for (uint8_t a = 0; a < NumArgs; ++a) {
++        if (IsFPR(IROp->Args[a])) {
++          return true;
++        }
++      }
++    }
++    return false;
++  };
++
++  bool AnyEntrySkipsFP = false;
++  if (HostSupportsAFP) {
++    for (auto [BlockNode, BlockHeader] : IR->GetBlocks()) {
++      auto BlockIROp = BlockHeader->CW<FEXCore::IR::IROp_CodeBlock>();
++      if (BlockIROp->EntryPoint && !CheckBlockUsesFP(BlockNode)) {
++        AnyEntrySkipsFP = true;
++        break;
++      }
++    }
++  }
++
+   for (auto [BlockNode, BlockHeader] : IR->GetBlocks()) {
+     auto BlockIROp = BlockHeader->CW<FEXCore::IR::IROp_CodeBlock>();
+ #if defined(ASSERTIONS_ENABLED) && ASSERTIONS_ENABLED
+     LOGMAN_THROW_A_FMT(BlockIROp->Header.Op == IR::OP_CODEBLOCK, "IR type failed to be a code block");
+ #endif
++    const bool BlockUsesFP = HostSupportsAFP && CheckBlockUsesFP(BlockNode);
+ 
+     auto BlockStartHostCode = GetCursorAddress<uint8_t*>();
+     {
+@@ -979,7 +1013,7 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
+         CodeData.EntryPoints.emplace(BlockStartRIP, GetCursorAddress<uint8_t*>());
+         DebugData->GuestOpcodes.push_back({BlockIROp->GuestEntryOffset, GetCursorAddress<uint8_t*>() - CodeData.BlockBegin});
+ 
+-        EmitEntryPoint(JITCodeHeaderLabel, CheckTF);
++        EmitEntryPoint(JITCodeHeaderLabel, CheckTF, BlockUsesFP);
+       }
+ 
+       if (PendingCallReturnTargetLabel) {
+@@ -990,6 +1024,12 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
+       PendingTargetLabel = nullptr;
+ 
+       BindOrRestart(Target);
++
++      if (BlockUsesFP && AnyEntrySkipsFP && !BlockIROp->EntryPoint) {
++        // An earlier EntryPoint in this function skipped AFP; lazily enable AFP on
++        // entering this FP block (elides MSR FPCR if already enabled, zero NZCV clobber).
++        FillSpecialRegs(TMP1, TMP2, {.SetFIZ = true, .SetPredRegs = false, .SetAFP = true});
++      }
+     }
+ 
+     for (auto [CodeNode, IROp] : IR->GetCode(BlockNode)) {
+diff --git a/FEXCore/Source/Interface/Core/JIT/JITClass.h b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+index 7bb682e..8bbe99e 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JITClass.h
++++ b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+@@ -656,7 +656,7 @@ private:
+ 
+   void EmitSuspendInterruptCheck();
+ 
+-  void EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF);
++  void EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF, bool EnableAFP);
+ 
+   [[nodiscard]] CodeBuffer::CodeBufferAllocation AllocateCodeBufferInSharedCache(size_t Size);
+ 
+diff --git a/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp b/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
+index d15ef9a..8259ea3 100644
+--- a/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
+@@ -118,6 +118,7 @@ DEF_OP(SetRoundingMode) {
+   lsr(ARMEmitter::Size::i32Bit, TMP2, TMP2, 30);
+ 
+   mrs(TMP1, ARMEmitter::SystemRegister::FPCR);
++  mov(ARMEmitter::Size::i64Bit, TMP3, TMP1);
+ 
+   // vixl simulator doesn't support anything beyond ties-to-even rounding
+   if (CTX->Config.DisableVixlIndirectCalls) [[likely]] {
+@@ -134,8 +135,12 @@ DEF_OP(SetRoundingMode) {
+     bfxil(ARMEmitter::Size::i64Bit, TMP1, MXCSR, 6, 1);
+   }
+ 
+-  // Now save the new FPCR
++  // Elide serializing MSR FPCR if unchanged (zero NZCV clobber)
++  ARMEmitter::ForwardLabel l_SkipFPCR;
++  eor(ARMEmitter::Size::i64Bit, TMP3, TMP3, TMP1);
++  (void)cbz(ARMEmitter::Size::i64Bit, TMP3, &l_SkipFPCR);
+   msr(ARMEmitter::SystemRegister::FPCR, TMP1);
++  (void)Bind(&l_SkipFPCR);
+ }
+ 
+ DEF_OP(PushRoundingMode) {
+@@ -162,13 +167,23 @@ DEF_OP(PushRoundingMode) {
+     orr(ARMEmitter::Size::i64Bit, TMP1, TMP1, (Op->RoundMode == 2 ? 1 : 2) << 22);
+   }
+ 
+-  // Now save the new FPCR
++  // Elide serializing MSR FPCR if rounding mode already matches
++  ARMEmitter::ForwardLabel l_SkipPushFPCR;
++  eor(ARMEmitter::Size::i64Bit, TMP2, Dest, TMP1);
++  (void)cbz(ARMEmitter::Size::i64Bit, TMP2, &l_SkipPushFPCR);
+   msr(ARMEmitter::SystemRegister::FPCR, TMP1);
++  (void)Bind(&l_SkipPushFPCR);
+ }
+ 
+ DEF_OP(PopRoundingMode) {
+   auto Op = IROp->C<IR::IROp_PopRoundingMode>();
+-  msr(ARMEmitter::SystemRegister::FPCR, GetReg(Op->FPCR));
++  auto Saved = GetReg(Op->FPCR);
++  ARMEmitter::ForwardLabel l_SkipPopFPCR;
++  mrs(TMP1, ARMEmitter::SystemRegister::FPCR);
++  eor(ARMEmitter::Size::i64Bit, TMP1, TMP1, Saved);
++  (void)cbz(ARMEmitter::Size::i64Bit, TMP1, &l_SkipPopFPCR);
++  msr(ARMEmitter::SystemRegister::FPCR, Saved);
++  (void)Bind(&l_SkipPopFPCR);
+ }
+ 
+ DEF_OP(Print) {

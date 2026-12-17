@@ -1,416 +1,439 @@
-# Build the device runtime archive (runtime.bst) and, on main, publish it as a
-# GitHub Release named after the archive
-# (amphora-wine-<version>-<commit12>-fex-<commit7>-gfx-<graphics8>).
-# The name changes with the Wine or FEX commit and with the DXVK, vkd3d-proton
-# or Mesa version. Published Releases are treated as immutable because App
-# recipes pin them by sha256: a rebuild with the same name and a different
-# sha256 fails rather than overwriting the existing assets.
+# Build Amphora multi-platform runtimes via Nix and, on main, publish the
+# Android ARM64 runtime as an immutable GitHub Release (and optionally bump
+# amphora-build/amphora's recipe.json).
+#
+# Security & cost routing:
+#   - Untrusted external fork pull_request / schedule runs NEVER touch paid Blacksmith runners.
+#   - Main pushes, same-repo PRs, and manual workflow_dispatch runs probe exact Nix
+#     cache misses via `nix build .#android-runtime --dry-run` against R2 and only
+#     route to Blacksmith (`blacksmith-16vcpu-ubuntu-2404`) when heavy derivations
+#     actually miss cache (or `[blacksmith]` / explicit `runner` input).
+#   - Release publishing, `open-recipe-pr.py`, and R2 cache pruning remain strictly
+#     locked to `refs/heads/main`.
+#   - `macos-arm64` runs on free public `xcode-27` (macOS 27 / Xcode 27 / Metal 4 SDK)
+#     consuming R2 read-only (local M4 Pro remains the single R2 writer for macOS
+#     until Xcode SDK build hashes are pinned).
 name: build
 
 on:
   push:
     branches: [main]
     paths:
-    - "elements/**"
-    - "!elements/mesa/lavapipe.bst"
-    - "!elements/mesa/patches-lvp/**"
-    - "!elements/libs/llvm.bst"
-    - "!elements/libs/libdrm.bst"
-    - "scripts/**"
-    - "!scripts/lavapipe.sh"
-    - "!scripts/llvm.sh"
-    - "ci/cache/**"
-    - "ci/setup/**"
-    - "project.conf"
-    - "bst"
-    - ".github/actions/setup-buildstream/**"
-    - ".github/workflows/build.yml"
+      - "flake.nix"
+      - "flake.lock"
+      - "pins.json"
+      - "nix/**"
+      - "patches/**"
+      - "!patches/android/mesa-lavapipe/**"
+      - "scripts/**"
+      - "!scripts/lavapipe.sh"
+      - "!scripts/llvm.sh"
+      - "tools/amphora-mac/**"
+      - "ci/nix/**"
+      - ".github/workflows/build.yml"
   pull_request:
     paths:
-    - "elements/**"
-    - "!elements/mesa/lavapipe.bst"
-    - "!elements/mesa/patches-lvp/**"
-    - "!elements/libs/llvm.bst"
-    - "!elements/libs/libdrm.bst"
-    - "scripts/**"
-    - "!scripts/lavapipe.sh"
-    - "!scripts/llvm.sh"
-    - "ci/cache/**"
-    - "ci/setup/**"
-    - "project.conf"
-    - "bst"
-    - ".github/actions/setup-buildstream/**"
-    - ".github/workflows/build.yml"
+      - "flake.nix"
+      - "flake.lock"
+      - "pins.json"
+      - "nix/**"
+      - "patches/**"
+      - "!patches/android/mesa-lavapipe/**"
+      - "scripts/**"
+      - "!scripts/lavapipe.sh"
+      - "!scripts/llvm.sh"
+      - "tools/amphora-mac/**"
+      - "ci/nix/**"
+      - ".github/workflows/build.yml"
   workflow_dispatch:
     inputs:
-      upload-cache:
-        description: Also upload the build cache as a workflow artifact (ci/cache/pull-ci.sh)
-        type: boolean
-        default: false
-      runner:
-        description: Build runner selection (auto uses amphora-builder for heavy builds on main)
+      target:
+        description: Build target
         type: choice
         options:
-        - auto
-        - ubuntu-24.04
-        - amphora-builder
+          - android-arm64
+          - macos-arm64
+          - all
+        default: android-arm64
+      runner:
+        description: Android runner selection (auto routes uncached heavy builds to Blacksmith 16vCPU)
+        type: choice
+        options:
+          - auto
+          - ubuntu-24.04
+          - blacksmith-16vcpu-ubuntu-2404
+          - blacksmith-32vcpu-ubuntu-2404
         default: auto
-  # GitHub evicts a cache entry after 7 days without access. A no-change run
-  # restores the snapshot (an access) and builds nothing.
-  schedule:
-  - cron: "17 3 * * 1,4"
+      macos_runner:
+        description: macOS runner label (requires Xcode 27 / macOS 27 SDK per pins.json)
+        type: string
+        default: xcode-27
 
 permissions:
   actions: write
   contents: write
 
-# Serialize runs on the same ref so main builds share snapshots and
-# amphora-builder start/set-scheduling calls never race; cancel stale PR runs.
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-nix-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
-  # Bump to drop every snapshot (e.g. after a layout change in ci/cache/snapshot.py).
-  SNAPSHOT_PREFIX: bst-v4-
-  # Workspace-relative path so actions/cache archives contain no /home/<user> prefix
-  # and unpack identically on both self-hosted amphora-builder and ubuntu-24.04.
-  SNAPSHOT_DIR: .amphora-snapshot
-  GCP_BUILDER_PROJECT: project-3571a829-3108-4d00-8c3
-  GCP_BUILDER_ZONE: us-central1-a
-  GCP_BUILDER_INSTANCE: amphora-builder
+  R2_BUCKET: amphora-nix-cache
+  HEAVY_RUNNER: blacksmith-16vcpu-ubuntu-2404
 
 jobs:
   plan:
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      inputs.target == '' ||
+      inputs.target == 'android-arm64' ||
+      inputs.target == 'all'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     outputs:
-      runs-on: ${{ steps.route.outputs.runs-on }}
-      use-gcp: ${{ steps.route.outputs.use-gcp }}
+      runs-on: ${{ steps.probe.outputs.runs-on || steps.gate.outputs.runs-on || '"ubuntu-24.04"' }}
+      use-heavy: ${{ steps.probe.outputs.use-heavy || steps.gate.outputs.use-heavy || 'false' }}
     steps:
-    - name: Decide runner
-      id: decide
-      uses: actions/checkout@v7
-      if: >-
-        github.ref == 'refs/heads/main' &&
-        github.event_name != 'pull_request' &&
-        github.event_name != 'schedule'
-      with:
-        fetch-depth: 50
+      - uses: actions/checkout@v7
 
-    - name: Route and start amphora-builder when needed
-      id: route
-      env:
-        GCP_BUILDER_SA_KEY: ${{ secrets.GCP_BUILDER_SA_KEY }}
-        GH_TOKEN: ${{ github.token }}
-        GH_REPO: ${{ github.repository }}
-        RUNNER_INPUT: ${{ inputs.runner || 'auto' }}
-        EVENT_NAME: ${{ github.event_name }}
-        EVENT_BEFORE: ${{ github.event.before || '' }}
-        REF_NAME: ${{ github.ref }}
-        COMMIT_MSG: ${{ github.event.head_commit.message || '' }}
-      run: |
-        set -euo pipefail
-        fallback() {
-          echo "runs-on=\"ubuntu-24.04\"" >> "$GITHUB_OUTPUT"
-          echo "use-gcp=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        }
+      - name: Check trust boundary and runner override
+        id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_REPO: ${{ github.repository }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
+          RUNNER_INPUT: ${{ inputs.runner || 'auto' }}
+          COMMIT_MSG: ${{ github.event.head_commit.message || '' }}
+        run: bash ci/nix/plan-runner.sh gate
 
-        # Never run untrusted pull_request code or scheduled keepalives on self-hosted GCP VM.
-        if [ "$REF_NAME" != "refs/heads/main" ] || [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "schedule" ]; then
-          echo "Using ubuntu-24.04 ($EVENT_NAME on $REF_NAME)."
-          fallback
-        fi
+      - name: Install Determinate Nix for dry-run cache probe
+        if: steps.gate.outputs.need-probe == 'true'
+        run: bash ci/nix/setup-host.sh
 
-        want_gcp=false
-        case "$RUNNER_INPUT" in
-          ubuntu-24.04)
-            echo "Runner explicitly set to ubuntu-24.04."
-            ;;
-          amphora-builder)
-            echo "Runner explicitly set to amphora-builder."
-            want_gcp=true
-            ;;
-          auto|*)
-            if [[ "$COMMIT_MSG" == *"[gcp]"* ]]; then
-              echo "Commit message requested [gcp]."
-              want_gcp=true
-            else
-              base=""
-              last_ok="$(gh api "repos/$GH_REPO/actions/workflows/build.yml/runs?branch=main&status=success&per_page=1" \
-                --jq '.workflow_runs[0].head_sha // ""' 2>/dev/null || true)"
-              if [ -n "$last_ok" ] && git cat-file -e "${last_ok}^{commit}" 2>/dev/null; then
-                base="$last_ok"
-              elif [ -n "$EVENT_BEFORE" ] && [ "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ] \
-                   && git cat-file -e "${EVENT_BEFORE}^{commit}" 2>/dev/null; then
-                base="$EVENT_BEFORE"
-              elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
-                base="HEAD~1"
-              fi
-              if [ -n "$base" ]; then
-                changed="$(git diff --name-only "$base"..HEAD)"
-                echo "Changed files ($base..HEAD):"
-                echo "$changed"
-                if echo "$changed" | grep -Eq '^(elements/(wine|fex|dxvk|vkd3d-proton|mesa|libs|sdk|tools)/|elements/buildstream-sdk\.bst|scripts/(fex|d3d|turnip|mesa-wgl|wine)\.sh|project\.conf)'; then
-                  echo "Heavy component change detected; routing to amphora-builder."
-                  want_gcp=true
-                else
-                  echo "Incremental change; using free ubuntu-24.04."
-                fi
-              fi
-            fi
-            ;;
-        esac
-
-        if [ "$want_gcp" != true ]; then
-          fallback
-        fi
-
-        if [ -z "$GCP_BUILDER_SA_KEY" ]; then
-          echo "::warning::GCP_BUILDER_SA_KEY is not configured; falling back to ubuntu-24.04."
-          fallback
-        fi
-
-        key_file="$RUNNER_TEMP/gcp-builder-sa.json"
-        trap 'rm -f "$key_file"' EXIT
-        printf '%s' "$GCP_BUILDER_SA_KEY" > "$key_file"
-        chmod 600 "$key_file"
-        if ! gcloud auth activate-service-account --key-file="$key_file" --quiet; then
-          echo "::warning::Failed to authenticate GCP_BUILDER_SA_KEY; falling back to ubuntu-24.04."
-          fallback
-        fi
-
-        project="$GCP_BUILDER_PROJECT"
-        zone="$GCP_BUILDER_ZONE"
-        instance="$GCP_BUILDER_INSTANCE"
-
-        status="$(gcloud compute instances describe "$instance" --project="$project" --zone="$zone" --format='value(status)' || true)"
-        echo "$instance status: ${status:-unknown}"
-        if [ "$status" = "STOPPING" ]; then
-          echo "$instance is currently STOPPING; waiting up to 90s for shutdown to finish..."
-          for _ in $(seq 1 9); do
-            sleep 10
-            status="$(gcloud compute instances describe "$instance" --project="$project" --zone="$zone" --format='value(status)' || true)"
-            [ "$status" != "STOPPING" ] && break
-          done
-        fi
-        if [ "$status" != "RUNNING" ]; then
-          started=false
-          for attempt in 1 2; do
-            if gcloud compute instances start "$instance" --project="$project" --zone="$zone" --quiet; then
-              started=true
-              break
-            fi
-            echo "::warning::Start attempt $attempt for $instance failed; retrying in 10s..."
-            sleep 10
-          done
-
-          if [ "$started" != true ]; then
-            echo "::warning::Could not start $instance; falling back to ubuntu-24.04."
-            fallback
+      - name: Configure R2 substituter for dry-run cache probe
+        if: steps.gate.outputs.need-probe == 'true'
+        env:
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${R2_PUBLIC_URL:-}" ]; then
+            echo "NIX_EXTRA_SUBSTITUTER=${R2_PUBLIC_URL%/}" >> "$GITHUB_ENV"
+          elif [ -n "${R2_ENDPOINT:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            sudo mkdir -p /root/.aws
+            umask 077
+            printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\nregion = auto\n' \
+              "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" | sudo tee /root/.aws/credentials >/dev/null
+            sudo chmod 600 /root/.aws/credentials
+            touch "$RUNNER_TEMP/nix-daemon-aws-creds"
+            echo "NIX_EXTRA_SUBSTITUTER=s3://${R2_BUCKET}?endpoint=${R2_ENDPOINT}&region=auto" >> "$GITHUB_ENV"
           fi
-          echo "Started $instance (on-demand STANDARD)."
-          # Give systemd a moment to connect the self-hosted runner service.
-          sleep 15
-        fi
 
-        echo 'runs-on=["self-hosted","amphora-builder"]' >> "$GITHUB_OUTPUT"
-        echo "use-gcp=true" >> "$GITHUB_OUTPUT"
-        echo "Routing build to 22-core self-hosted $instance."
+      - name: Probe exact Nix cache misses for android-runtime
+        id: probe
+        if: steps.gate.outputs.need-probe == 'true'
+        run: bash ci/nix/plan-runner.sh probe .#android-runtime
 
-  runtime:
+      - name: Cleanup ephemeral nix-daemon R2 credentials
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/nix-daemon-aws-creds" ]; then
+            sudo rm -f /root/.aws/credentials
+            rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
+          fi
+
+  android-arm64:
     needs: plan
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      inputs.target == '' ||
+      inputs.target == 'android-arm64' ||
+      inputs.target == 'all'
     runs-on: ${{ fromJSON(needs.plan.outputs.runs-on) }}
-    timeout-minutes: 360
+    timeout-minutes: 300
     steps:
-    - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-    - uses: ./.github/actions/setup-buildstream
+      - name: Ensure Determinate Nix + ccache
+        run: bash ci/nix/setup-host.sh
 
-    # The snapshot is named after runtime.bst's cache key, which covers every
-    # input of the build. An exact hit means there is nothing to build.
-    - name: Snapshot key
-      id: key
-      run: echo "key=${SNAPSHOT_PREFIX}$(./bst --no-colors show --deps none --format '%{full-key}' runtime.bst)" >> "$GITHUB_OUTPUT"
+      - name: Restore Android ccache
+        uses: actions/cache@v6
+        with:
+          path: /var/cache/ccache/android
+          key: ccache-android-arm64-${{ hashFiles('pins.json', 'scripts/wine.sh', 'nix/android/components.nix') }}
+          restore-keys: ccache-android-arm64-
 
-    # Snapshots come from main (PRs and branches can read them). Only this
-    # project's artifacts and the stored ccache; the SDK is refetched when needed.
-    # On amphora-builder, the persistent local disk already holds the warm CAS,
-    # so skip restoring and still export back to GitHub Cache after building.
-    - name: Restore snapshot
-      id: restore
-      if: needs.plan.outputs.use-gcp != 'true'
-      uses: actions/cache/restore@v6
-      with:
-        path: ${{ env.SNAPSHOT_DIR }}
-        key: ${{ steps.key.outputs.key }}
-        restore-keys: ${{ env.SNAPSHOT_PREFIX }}
+      - name: Ensure Android ccache writable by nixbld
+        run: sudo chmod -R 2777 /var/cache/ccache/android
 
-    - name: Import snapshot
-      if: needs.plan.outputs.use-gcp != 'true' && steps.restore.outputs.cache-matched-key != ''
-      run: |
-        bash ci/cache/snapshot.sh import "$SNAPSHOT_DIR"
-        rm -rf "$SNAPSHOT_DIR"
-
-    - name: Build
-      id: build
-      run: |
-        rm -rf ~/.cache/buildstream/logs
-        # Self-heal persistent git mirrors left with 0-byte loose objects after VM preemption.
-        if [ -d ~/.cache/buildstream/sources/git ]; then
-          for repo in ~/.cache/buildstream/sources/git/*; do
-            [ -d "$repo/objects" ] || continue
-            if [ -n "$(find "$repo/objects" -type f -empty -print -quit 2>/dev/null)" ]; then
-              echo "::warning::Removing corrupt git mirror $repo (empty loose object)"
-              rm -rf "$repo"
-            fi
-          done
-        fi
-        # Each heavy C++ element (Wine, DXVK, vkd3d-proton, Mesa WGL) already
-        # saturates the runner via JOBS; running 4 builders concurrently can
-        # OOM when multiple components rebuild in the same commit.
-        printf 'scheduler:\n  builders: 1\n' > /tmp/ci-buildstream.conf
-        ./bst -c /tmp/ci-buildstream.conf build runtime.bst
-        summary="$(find ~/.cache/buildstream/logs -type f -path '*wine-wine*build*.log' -print0 |
-          xargs -0 -r grep -h -e 'ccache stats:' -e 'ccache-cas:' || true)"
-        if [ -n "$summary" ]; then
-          # Logs are not in the snapshot: these lines are from this run's Wine build.
-          echo "$summary" | sed 's/^/::notice::/'
-          { echo '```text'; echo "$summary"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-        fi
-        rm -rf out
-        ./bst artifact checkout runtime.bst --directory out/runtime
-        cat out/runtime/artifacts/runtime.env >> "$GITHUB_ENV"
-        cat out/runtime/artifacts/runtime.env >> "$GITHUB_STEP_SUMMARY"
-        # The runner has about 75 GB free; a cold build needs far less, so
-        # nothing is deleted up front (that took 50 s). Watch the peak here.
-        df -h / | tail -n 1 | awk '{print "disk after build: " $3 " used, " $4 " free"}' | tee -a "$GITHUB_STEP_SUMMARY"
-
-    # Also after a failed build: scripts/wine.sh stores the ccache directory of
-    # a Wine build that broke halfway too. Such a snapshot gets a -failed
-    # suffix, so the exact key stays free for the next successful run.
-    - name: Export snapshot
-      id: export
-      if: >-
-        always() && github.ref == 'refs/heads/main' &&
-        steps.restore.outputs.cache-hit != 'true' && steps.build.outcome != 'skipped'
-      run: |
-        key="${{ steps.key.outputs.key }}"
-        if [ "${{ steps.build.outcome }}" != success ]; then
-          key="$key-failed-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-        fi
-        bash ci/cache/snapshot.sh export "$SNAPSHOT_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
-        echo "key=$key" >> "$GITHUB_OUTPUT"
-
-    - name: Save snapshot
-      id: save
-      if: always() && steps.export.outcome == 'success'
-      uses: actions/cache/save@v6
-      with:
-        path: ${{ env.SNAPSHOT_DIR }}
-        key: ${{ steps.export.outputs.key }}
-
-    # Restores only ever take the newest snapshot, and each one carries
-    # everything the next run needs, so older ones are dead weight. Only prune
-    # after a successful build so a failed run never evicts the last good cache.
-    - name: Keep only the newest snapshot
-      if: steps.build.outcome == 'success' && steps.save.outcome == 'success'
-      continue-on-error: true
-      env:
-        GH_TOKEN: ${{ github.token }}
-        GH_REPO: ${{ github.repository }}
-        KEEP_KEY: ${{ steps.export.outputs.key }}
-      run: |
-        caches="$(gh cache list --ref refs/heads/main --key "$SNAPSHOT_PREFIX" --limit 100 --json id,key)"
-        if ! echo "$caches" | jq -e --arg keep "$KEEP_KEY" 'any(.[]; .key == $keep)' >/dev/null; then
-          echo "Saved snapshot $KEEP_KEY not yet visible in cache list; skipping prune."
-          exit 0
-        fi
-        echo "$caches" | jq -r --arg keep "$KEEP_KEY" '.[] | select(.key != $keep) | .id' |
-          while read -r id; do
-            [ -n "$id" ] && gh api --method DELETE "repos/$GH_REPO/actions/caches/$id" || true
-          done
-
-    # On request only (manual run with upload-cache, or "[upload-cache]" in the
-    # head commit message): the snapshot as a downloadable artifact, so a dev
-    # machine can import CI's build (ci/cache/pull-ci.sh). The Actions cache
-    # itself cannot be downloaded from outside a workflow.
-    - name: Pack build cache for download
-      id: pack
-      if: >-
-        steps.build.outcome == 'success' && (inputs.upload-cache ||
-        contains(github.event.head_commit.message, '[upload-cache]'))
-      run: |
-        if [ "${{ steps.export.outcome }}" != success ]; then
-          bash ci/cache/snapshot.sh export "$SNAPSHOT_DIR"
-        fi
-        dir="$(eval echo "$SNAPSHOT_DIR")"
-        echo "${{ steps.key.outputs.key }}" > "$dir/KEY"
-        tar -C "$dir" -cf - . | zstd -T0 -6 -q -o "$RUNNER_TEMP/bst-cache.tar.zst"
-        ls -l "$RUNNER_TEMP/bst-cache.tar.zst"
-
-    - if: steps.pack.outcome == 'success'
-      uses: actions/upload-artifact@v7
-      with:
-        name: bst-cache
-        path: ${{ runner.temp }}/bst-cache.tar.zst
-        compression-level: 0
-        retention-days: 7
-
-    - uses: actions/upload-artifact@v7
-      with:
-        name: ${{ env.RUNTIME_NAME }}
-        path: out/runtime/artifacts/*
-        if-no-files-found: error
-        retention-days: 14
-
-    - name: Publish Release
-      id: publish
-      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
-      env:
-        GH_TOKEN: ${{ github.token }}
-        GH_REPO: ${{ github.repository }}
-      run: |
-        notes="Wine ${WINE_VERSION}, amphora-build/proton-wine@${WINE_COMMIT}
-        ${FEX_VERSION}, DXVK ${DXVK_VERSION}, vkd3d-proton ${VKD3D_VERSION}, Mesa ${MESA_VERSION} (Turnip)
-        Built from ${GITHUB_SHA}. sha256 ${RUNTIME_SHA256}, ${RUNTIME_FILES} files, ${RUNTIME_BYTES} bytes unpacked."
-        files=(out/runtime/artifacts/*)
-        if gh release view "$RUNTIME_NAME" >/dev/null 2>&1; then
-          tmp="$(mktemp -d)"
-          trap 'rm -rf "$tmp"' EXIT
-          existing_sha=""
-          if gh release download "$RUNTIME_NAME" --pattern runtime.env --dir "$tmp" >/dev/null 2>&1; then
-            existing_sha="$(sed -n 's/^RUNTIME_SHA256=//p' "$tmp/runtime.env" | head -n 1)"
-          fi
-          if [ -n "$existing_sha" ] && [ "$existing_sha" = "$RUNTIME_SHA256" ]; then
-            echo "Release $RUNTIME_NAME already published with matching sha256 ($RUNTIME_SHA256); skipping upload."
+      # Multi-user nix-daemon runs as root and cannot see step-level AWS env vars.
+      # Prefer a public read-only HTTPS R2 URL (vars.R2_PUBLIC_URL, cryptographically
+      # verified via extra-trusted-public-keys in flake.nix). When unset, provision
+      # ephemeral /root/.aws/credentials for private s3:// reads and remove it in
+      # the always() cleanup step below.
+      - name: Configure R2 substituter for nix-daemon
+        env:
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${R2_PUBLIC_URL:-}" ]; then
+            echo "NIX_EXTRA_SUBSTITUTER=${R2_PUBLIC_URL%/}" >> "$GITHUB_ENV"
+            echo "Using public HTTPS R2 substituter (${R2_PUBLIC_URL%/})."
+          elif [ -n "${R2_ENDPOINT:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            sudo mkdir -p /root/.aws
+            umask 077
+            printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\nregion = auto\n' \
+              "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" | sudo tee /root/.aws/credentials >/dev/null
+            sudo chmod 600 /root/.aws/credentials
+            touch "$RUNNER_TEMP/nix-daemon-aws-creds"
+            echo "NIX_EXTRA_SUBSTITUTER=s3://${R2_BUCKET}?endpoint=${R2_ENDPOINT}&region=auto" >> "$GITHUB_ENV"
+            echo "Provisioned ephemeral /root/.aws/credentials for private R2 s3:// substituter."
           else
-            echo "::error::Release $RUNTIME_NAME already exists with sha256 '${existing_sha:-unknown}', refusing to overwrite with '$RUNTIME_SHA256'." >&2
+            echo "R2 substituter not configured; building without R2 binary cache."
+          fi
+
+      - name: Build Android ARM64 runtime
+        run: |
+          set -euo pipefail
+          NIX_ARGS=(build .#android-runtime --print-build-logs)
+          if [ -n "${NIX_EXTRA_SUBSTITUTER:-}" ]; then
+            NIX_ARGS+=(--option extra-substituters "$NIX_EXTRA_SUBSTITUTER")
+          fi
+          nix "${NIX_ARGS[@]}"
+          cat result/artifacts/runtime.env >> "$GITHUB_ENV"
+          cat result/artifacts/runtime.env >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup ephemeral nix-daemon R2 credentials
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/nix-daemon-aws-creds" ]; then
+            sudo rm -f /root/.aws/credentials
+            rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
+          fi
+
+      - name: Push Android closure to R2 (prune on main only)
+        if: >-
+          github.event_name != 'schedule' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          NIX_CACHE_SIGNING_KEY: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+          IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NIX_CACHE_SIGNING_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
+            echo "::notice::R2 cache secrets are not configured; skipping binary cache push."
+            exit 0
+          fi
+          KEY_FILE="$RUNNER_TEMP/nix-cache-key.pem"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s\n' "$NIX_CACHE_SIGNING_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          # Push all heavy component outputs (android-runtime has zero /nix/store
+          # refs by design, so pushing only ./result would skip component cache).
+          CACHE_PATHS=()
+          while IFS= read -r p; do [ -n "$p" ] && CACHE_PATHS+=("$p"); done < <(
+            nix build --no-link --print-out-paths \
+              .#android-runtime .#android-wine .#android-fex .#android-turnip \
+              .#android-wrapper .#android-mesa-wgl .#android-fossilize \
+              .#android-sysroot .#dxvk .#vkd3d-proton .#fonts
+          )
+          PUSH_ARGS=()
+          if [ "$IS_MAIN" != "true" ]; then
+            PUSH_ARGS+=(--no-prune)
+          fi
+          if command -v aws >/dev/null 2>&1; then
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" android-arm64 "${CACHE_PATHS[@]}"
+          else
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" nix shell nixpkgs#awscli2 -c bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" android-arm64 "${CACHE_PATHS[@]}"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.RUNTIME_NAME }}
+          path: result/artifacts/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish Release
+        id: publish
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event_name != 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          notes="Wine ${WINE_VERSION}, amphora-build/proton-wine@${WINE_COMMIT}
+          ${FEX_VERSION}, DXVK ${DXVK_VERSION}, vkd3d-proton ${VKD3D_VERSION}, Mesa ${MESA_VERSION} (Turnip + Vulkan Wrapper)
+          Built from ${GITHUB_SHA} via Nix. sha256 ${RUNTIME_SHA256}, ${RUNTIME_FILES} files, ${RUNTIME_BYTES} bytes unpacked."
+          files=(result/artifacts/*)
+          if gh release view "$RUNTIME_NAME" >/dev/null 2>&1; then
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+            existing_sha=""
+            if gh release download "$RUNTIME_NAME" --pattern runtime.env --dir "$tmp" >/dev/null 2>&1; then
+              existing_sha="$(sed -n 's/^RUNTIME_SHA256=//p' "$tmp/runtime.env" | head -n 1)"
+            fi
+            if [ -n "$existing_sha" ] && [ "$existing_sha" = "$RUNTIME_SHA256" ]; then
+              echo "Release $RUNTIME_NAME already published with matching sha256 ($RUNTIME_SHA256); skipping upload."
+            else
+              echo "::error::Release $RUNTIME_NAME already exists with sha256 '${existing_sha:-unknown}', refusing to overwrite with '$RUNTIME_SHA256'." >&2
+              exit 1
+            fi
+          else
+            gh release create "$RUNTIME_NAME" --target "$GITHUB_SHA" --title "$RUNTIME_NAME" \
+              --notes "$notes" "${files[@]}"
+          fi
+
+      - name: Open recipe update PR in amphora
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          github.event_name != 'pull_request' &&
+          github.event_name != 'schedule' &&
+          steps.publish.outcome == 'success'
+        continue-on-error: true
+        env:
+          AMPHORA_PR_TOKEN: ${{ secrets.AMPHORA_PR_TOKEN }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          if [ -z "${AMPHORA_PR_TOKEN:-}" ]; then
+            echo "::notice::AMPHORA_PR_TOKEN is not configured; skipping automatic recipe update in amphora-build/amphora."
+            exit 0
+          fi
+          python3 ci/open-recipe-pr.py --runtime-env result/artifacts/runtime.env
+
+  macos-arm64:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.target == 'macos-arm64' || inputs.target == 'all' || github.ref != 'refs/heads/main')
+    runs-on: ${{ inputs.macos_runner || 'xcode-27' }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select Xcode 27.2 and preflight SDK build & disk space
+        run: |
+          set -euo pipefail
+          if [ -d /Applications/Xcode_27.2.app/Contents/Developer ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          fi
+          req_sdk="$(python3 -c 'import json; print(json.load(open("pins.json"))["macos"]["deploymentTarget"])')"
+          req_build="$(python3 -c 'import json; print(json.load(open("pins.json"))["macos"]["xcodeSdkBuild"])')"
+          have_sdk="$(/usr/bin/xcrun --sdk macosx --show-sdk-version 2>/dev/null || echo 0)"
+          sdk_build="$(/usr/bin/xcrun --sdk macosx --show-sdk-build-version 2>/dev/null || echo unknown)"
+          echo "Active DEVELOPER_DIR=$(/usr/bin/xcode-select -p)"
+          echo "Required macOS SDK >= ${req_sdk} (build=${req_build}); runner has ${have_sdk} (build=${sdk_build})"
+          df -h /
+          if [ "$sdk_build" != "$req_build" ]; then
+            echo "::error::Runner macOS SDK build ${sdk_build} does not match pins.json macos.xcodeSdkBuild ${req_build}." >&2
             exit 1
           fi
-        else
-          gh release create "$RUNTIME_NAME" --target "$GITHUB_SHA" --title "$RUNTIME_NAME" \
-            --notes "$notes" "${files[@]}"
-        fi
 
-    # Optional: open or update a recipe.json bump PR in amphora-build/amphora so
-    # runtime.env values never need manual copy-paste. Skips cleanly when
-    # AMPHORA_PR_TOKEN is not configured and never blocks the Release itself.
-    - name: Open recipe update PR in amphora
-      if: >-
-        github.ref == 'refs/heads/main' &&
-        github.event_name != 'schedule' &&
-        steps.publish.outcome == 'success'
-      continue-on-error: true
-      env:
-        AMPHORA_PR_TOKEN: ${{ secrets.AMPHORA_PR_TOKEN }}
-        GITHUB_SHA: ${{ github.sha }}
-        GITHUB_RUN_ID: ${{ github.run_id }}
-        GITHUB_REPOSITORY: ${{ github.repository }}
-      run: |
-        if [ -z "$AMPHORA_PR_TOKEN" ]; then
-          echo "::notice::AMPHORA_PR_TOKEN is not configured; skipping automatic recipe PR to amphora-build/amphora."
-          exit 0
-        fi
-        python3 ci/open-recipe-pr.py --runtime-env out/runtime/artifacts/runtime.env
+      - name: Install & configure Determinate Nix + ccache
+        run: bash ci/nix/setup-host.sh
+
+      - name: Restore macOS ccache
+        uses: actions/cache@v6
+        with:
+          path: /var/cache/ccache/macos
+          key: ccache-macos-arm64-${{ hashFiles('pins.json', 'patches/macos/**') }}
+          restore-keys: ccache-macos-arm64-
+
+      - name: Ensure macOS ccache writable by nixbld
+        run: sudo chmod -R 2777 /var/cache/ccache/macos
+
+      - name: Configure R2 substituter for nix-daemon (read-only)
+        env:
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${R2_PUBLIC_URL:-}" ]; then
+            echo "NIX_EXTRA_SUBSTITUTER=${R2_PUBLIC_URL%/}" >> "$GITHUB_ENV"
+          elif [ -n "${R2_ENDPOINT:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            sudo mkdir -p /var/root/.aws
+            umask 077
+            printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\nregion = auto\n' \
+              "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" | sudo tee /var/root/.aws/credentials >/dev/null
+            sudo chmod 600 /var/root/.aws/credentials
+            touch "$RUNNER_TEMP/nix-daemon-aws-creds"
+            echo "NIX_EXTRA_SUBSTITUTER=s3://${R2_BUCKET}?endpoint=${R2_ENDPOINT}&region=auto" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build macOS ARM64 runtime
+        run: |
+          set -euo pipefail
+          NIX_ARGS=(build .#macos-runtime --print-build-logs)
+          if [ -n "${NIX_EXTRA_SUBSTITUTER:-}" ]; then
+            NIX_ARGS+=(--option extra-substituters "$NIX_EXTRA_SUBSTITUTER")
+          fi
+          nix "${NIX_ARGS[@]}"
+          df -h /
+          cat result/artifacts/runtime.env >> "$GITHUB_ENV"
+          cat result/artifacts/runtime.env >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup ephemeral nix-daemon R2 credentials
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/nix-daemon-aws-creds" ]; then
+            sudo rm -f /var/root/.aws/credentials
+            rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
+          fi
+
+      - name: Push macOS closure to R2 (prune on main only)
+        if: >-
+          github.event_name != 'schedule' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          NIX_CACHE_SIGNING_KEY: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+          IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NIX_CACHE_SIGNING_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
+            echo "::notice::R2 cache secrets are not configured; skipping binary cache push."
+            exit 0
+          fi
+          KEY_FILE="$RUNNER_TEMP/nix-cache-key.pem"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s\n' "$NIX_CACHE_SIGNING_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          CACHE_PATHS=()
+          while IFS= read -r p; do [ -n "$p" ] && CACHE_PATHS+=("$p"); done < <(
+            nix build --no-link --print-out-paths \
+              .#macos-runtime .#macos-wine .#macos-fex .#macos-kosmickrisp \
+              .#macos-fossilize .#macos-dxmt .#macos-mullion .#amphora-mac \
+              .#dxvk .#vkd3d-proton .#fonts
+          )
+          PUSH_ARGS=()
+          if [ "$IS_MAIN" != "true" ]; then
+            PUSH_ARGS+=(--no-prune)
+          fi
+          if command -v aws >/dev/null 2>&1; then
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" macos-arm64 "${CACHE_PATHS[@]}"
+          else
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" nix shell nixpkgs#awscli2 -c bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" macos-arm64 "${CACHE_PATHS[@]}"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.RUNTIME_NAME }}
+          path: result/artifacts/*
+          if-no-files-found: error
+          retention-days: 14

@@ -26,7 +26,7 @@ SRC="$PWD"
 OUT="$SRC/_amphora"
 JOBS="${JOBS:-$(nproc)}"
 NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-export PATH="$LLVM_MINGW_ROOT/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH="$LLVM_MINGW_ROOT/bin:$PATH"
 # project.conf exports the NDK compilers for every element; FEX's mingw
 # toolchain file and the NDK's own pick their compilers themselves.
 unset CC CXX AR RANLIB NM STRIP
@@ -72,7 +72,7 @@ install_tree() {
   done
 
   local root="$INSTALL_ROOT$FEX_PREFIX" f patches
-  patches="$(find "$SRC/.bst/patches" -type f -name '*.patch' | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-8)"
+  patches="$(find "${PATCHES_DIR:-$SRC/.bst/patches}" -type f -name '*.patch' | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-8)"
   printf 'FEX_VERSION=%s\nFEX_COMMIT=%s\nFEX_PATCHES=%s\n' "$FEX_DESCRIBE" "$FEX_COMMIT" "$patches" > "$root/amphora-fex.env"
   for f in \
     lib/wine/aarch64-windows/libarm64ecfex.dll \

@@ -15,7 +15,8 @@ OUT="$SRC/_amphora"
 JOBS="${JOBS:-$(nproc)}"
 API="${TARGET##*android}"
 
-export PATH="/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+HOST_CC="${HOST_CC:-$(command -v gcc)}"
+HOST_CXX="${HOST_CXX:-$(command -v g++)}"
 # project.conf exports NDK compilers in the environment; unset them so LLVM's
 # NATIVE sub-build uses host gcc/g++ while the target build uses the NDK
 # CMake toolchain file.
@@ -30,7 +31,7 @@ build() {
     -DANDROID_STL=c++_static \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$LLVM_PREFIX" \
-    -DCROSS_TOOLCHAIN_FLAGS_NATIVE="-DCMAKE_C_COMPILER=/usr/bin/gcc;-DCMAKE_CXX_COMPILER=/usr/bin/g++" \
+    -DCROSS_TOOLCHAIN_FLAGS_NATIVE="-DCMAKE_C_COMPILER=$HOST_CC;-DCMAKE_CXX_COMPILER=$HOST_CXX" \
     -DLLVM_TARGETS_TO_BUILD=AArch64 \
     -DLLVM_TARGET_ARCH=AArch64 \
     -DLLVM_DEFAULT_TARGET_TRIPLE="$TARGET" \
@@ -85,7 +86,7 @@ install_tree() {
   # target system libs (no -lrt / -lpthread on Bionic), and maps `native` to
   # `aarch64` (since the host binary thinks native == x86_64).
   cat > "$root/bin/llvm-config" <<EOF
-#!/usr/bin/env bash
+#!$(command -v bash)
 set -euo pipefail
 SELF_DIR="\$(cd "\$(dirname "\$0")" && pwd)"
 PREFIX="\$(dirname "\$SELF_DIR")"

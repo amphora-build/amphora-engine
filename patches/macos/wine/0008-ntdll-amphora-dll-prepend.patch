@@ -1,0 +1,31 @@
+--- a/dlls/ntdll/unix/loader.c	2026-12-16 13:11:38
++++ b/dlls/ntdll/unix/loader.c	2026-12-16 13:11:38
+@@ -294,17 +294,25 @@
+ 
+ static void set_dll_path(void)
+ {
+-    char *p, *path = getenv( "WINEDLLPATH" );
++    char *p, *prepend = getenv( "AMPHORA_DLL_PREPEND" ), *path = getenv( "WINEDLLPATH" );
+     int i, count = 0;
+ 
+-    if (path) for (p = path, count = 1; *p; p++) if (*p == ':') count++;
++    if (prepend && *prepend) for (p = prepend, count++; *p; p++) if (*p == ':') count++;
++    if (path && *path) for (p = path, count++; *p; p++) if (*p == ':') count++;
+ 
+     dll_paths = malloc( (count + 2) * sizeof(*dll_paths) );
+     count = 0;
++
++    if (prepend && *prepend)
++    {
++        prepend = strdup(prepend);
++        for (p = strtok( prepend, ":" ); p; p = strtok( NULL, ":" )) dll_paths[count++] = strdup( p );
++        free( prepend );
++    }
+ 
+     if (!build_dir) dll_paths[count++] = dll_dir;
+ 
+-    if (path)
++    if (path && *path)
+     {
+         path = strdup(path);
+         for (p = strtok( path, ":" ); p; p = strtok( NULL, ":" )) dll_paths[count++] = strdup( p );

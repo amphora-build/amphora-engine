@@ -24,7 +24,7 @@ OUT="${WGL_OUT:-$SRC/_amphora}"
 JOBS="${JOBS:-$(nproc)}"
 # shellcheck disable=SC2206 # intentional word splitting of arch list
 ARCHS=(${WGL_ARCHS:-i386 arm64ec})
-export PATH="$LLVM_MINGW_ROOT/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH="$LLVM_MINGW_ROOT/bin:$PATH"
 # project.conf exports the NDK compilers for every element; meson takes PE
 # compilers from the cross file and host tools from the native file.
 unset CC CXX AR RANLIB NM STRIP CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
@@ -118,10 +118,10 @@ build() {
   mkdir -p "$OUT" "$PKG_CONFIG_LIBDIR"
   cat > "$OUT/native.txt" <<NATIVE
 [binaries]
-c = '/usr/bin/gcc'
-cpp = '/usr/bin/g++'
-ar = '/usr/bin/ar'
-strip = '/usr/bin/strip'
+c = '$(command -v gcc)'
+cpp = '$(command -v g++)'
+ar = '$(command -v ar)'
+strip = '$(command -v strip)'
 NATIVE
 
   cross_file i386 i686-w64-mingw32 x86 i686 "$i386_flags" "-static -static-libgcc -static-libstdc++ -Wl,--gc-sections"
@@ -219,7 +219,7 @@ install_tree() {
     }
   done
 
-  script_hash="$( ( cat "$0"; find "$SRC/.bst/patches" -type f -name '*.patch' | LC_ALL=C sort | xargs cat ) | sha256sum | cut -c1-8 )"
+  script_hash="$( ( cat "$0"; find "${PATCHES_DIR:-$SRC/.bst/patches}" -type f -name '*.patch' | LC_ALL=C sort | xargs cat ) | sha256sum | cut -c1-8 )"
   printf 'MESA_WGL_VERSION=%s\nMESA_WGL_SCRIPT=%s\n' "$MESA_VERSION" "$script_hash" > "$root/amphora-mesa-wgl.env"
 }
 
