@@ -100,7 +100,7 @@ cmd_probe() {
   fi
 
   local heavy
-  heavy="$(printf '%s\n' "$to_build" | grep -E "$HEAVY_DRV_REGEX" || true)"
+  heavy="$(printf '%s\n' "$to_build" | grep -E -e "$HEAVY_DRV_REGEX" || true)"
   if [ -n "$heavy" ]; then
     echo "Uncached heavy derivation(s) detected; routing to amphora-builder:"
     printf '%s\n' "$heavy"
