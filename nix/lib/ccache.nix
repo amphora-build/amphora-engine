@@ -62,12 +62,12 @@
       local id
       id="$({
         $hash_tool "$real_compiler" "$@"
-        "$real_compiler" --version 2>/dev/null | head -n 2 || true
-        printf 'sdk=%s target=%s\n' "''${XCODE_SDK_BUILD:-}" "''${MACOSX_DEPLOYMENT_TARGET:-}"
+        "$compiler" --version 2>/dev/null | head -n 2 || true
+        printf 'name=%s sdk=%s target=%s\n' "$name" "''${XCODE_SDK_BUILD:-}" "''${MACOSX_DEPLOYMENT_TARGET:-}"
       } | $hash_tool | cut -c1-32)"
       cat > "$wrap_dir/$name" <<EOF
 #!/bin/sh
-CCACHE_COMPILERCHECK=string:$id exec ${pkgs.ccache}/bin/ccache "$real_compiler" "\$@"
+CCACHE_COMPILERCHECK=string:$id exec ${pkgs.ccache}/bin/ccache "$compiler" "\$@"
 EOF
       chmod +x "$wrap_dir/$name"
     }

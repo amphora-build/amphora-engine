@@ -1,61 +1,60 @@
 # AGENTS.md
 
-Amphora 设备端 runtime 的构建项目：用 BuildStream 构建 Wine、FEX、DXVK、vkd3d-proton、Turnip 与 Vulkan Wrapper，打成 SDK 安装的 runtime 归档。设计和进度在 `../amphora-steam`（`docs/TRACKING.md`、`docs/research/12-REWRITE-DESIGN.md`）；本仓库的细节见 `README.md`、`docs/CACHE.md`、`docs/FROM-IMAGEFS.md`。
+Amphora 多平台 runtime 的纯 Nix Flake 构建仓库：统一构建 Android ARM64EC/Bionic 运行时（Wine、FEX、DXVK、vkd3d-proton、Turnip、Vulkan Wrapper、Mesa WGL、Fossilize）与 Apple Silicon macOS 运行时（Wine 12、FEX、KosmicKrisp、DXMT、Mullion、Fossilize、`amphora-mac` CLI）。设计与进度见 `../amphora-steam`（`docs/TRACKING.md`、`docs/research/12-REWRITE-DESIGN.md`）；旧 BuildStream 最后一版归档在 tag `archive/buildstream-last-m3.35`。
 
 ## 在哪里跑
 
-BuildStream 与 Wine/DXVK/Mesa 编译**统一在远端 GCP 22 核构建机 `amphora-builder`（`c3-standard-22`，`us-central1-a`）上执行，禁止在本机 Mac / 本地虚拟机上编译**。
-
-- **日常发版与验证（首选）**：将 Wine 改动推到 `amphora-build/proton-wine`（本机目录 `../wine-arm64ec`，分支 `amphora/exp-11.0-20261123b`），更新本仓库 `ref` / `WINE_COMMIT` 后推 `main`（提交信息带 `[gcp]` 或改到重型构建路径时 `.github/workflows/build.yml` 自动拉起 `amphora-builder`；也可手动触发）：
-
-```bash
-gh workflow run build.yml -R amphora-build/amphora-engine -f runner=amphora-builder
-```
-
-- **直接拉起 / SSH 登录远端 `amphora-builder` 编译调试**（本机若默认激活了 FTL 账号，需显式带 `--account="$GCP_BUILDER_ACCOUNT"`，项目 ID 见 `.github/workflows/build.yml` 的 `GCP_BUILDER_PROJECT`）：
-
-```bash
-gcloud compute instances start amphora-builder \
-  --account="$GCP_BUILDER_ACCOUNT" --project="$GCP_BUILDER_PROJECT" --zone=us-central1-a
-gcloud compute ssh amphora-builder \
-  --account="$GCP_BUILDER_ACCOUNT" --project="$GCP_BUILDER_PROJECT" --zone=us-central1-a
-```
-
-`amphora-builder` 空闲 15 分钟会自动关机省费。
+- **Android 运行时（正式构建）**：**统一由 GitHub Actions CI 构建，禁止在本机 Mac / 本地虚拟机上编译 Android 正式 runtime**。
+  - `.github/workflows/build.yml` 与 `.github/workflows/lavapipe.yml` 的 `plan` 阶段会先校验信任边界（外部 Fork PR / `schedule` 强制落免费 `ubuntu-24.04`），再对受信任事件（`main` push、同仓 PR、`workflow_dispatch`）通过 `nix build <target> --dry-run`（[ci/nix/plan-runner.sh](ci/nix/plan-runner.sh)）查询 Cloudflare R2 签名二进制缓存命中情况：
+    - 缓存全命中或仅轻量打包 → 留在免费 `ubuntu-24.04`；
+    - 重型组件（Wine/FEX/Turnip/Wrapper/Mesa/DXVK/vkd3d/LLVM/GStreamer 等）真正未命中缓存 → 自动路由到 **Blacksmith 16 vCPU（`blacksmith-16vcpu-ubuntu-2404`）**，并复用 R2 二进制缓存 + `/var/cache/ccache/android`；
+    - 也可在 commit 信息加 `[blacksmith]` 或手动 dispatch 指定 `runner=blacksmith-16vcpu-ubuntu-2404` / `blacksmith-32vcpu-ubuntu-2404`：
+      ```bash
+      gh workflow run build.yml -R amphora-build/amphora-engine -f target=android-arm64
+      ```
+- **macOS 运行时（Apple Silicon）**：
+  - 精确锁定 `pins.json` 的 `macos.deploymentTarget`（`27.0`）与 `macos.xcodeSdkBuild`（`26B118`，对应 `Xcode_27.2.app`），本机 M4 Pro 与公开仓免费的 GitHub **`xcode-27`** runner 均按同一 SDK 构型构建并共享 R2 缓存；
+  - `macos-arm64` 默认在 `workflow_dispatch` 按需触发（`-f target=macos-arm64` 或 `all`），不阻塞 Android CI。
+- **R2 二进制缓存策略（[ci/nix/push-cache.sh](ci/nix/push-cache.sh)）**：
+  - 受信任同仓分支 / PR / `workflow_dispatch` 使用 `--no-prune` 追加上传新闭包（不覆盖 `main` root、不裁剪）；
+  - 仅 `refs/heads/main` 更新 `roots/<target>.json` 并按 1 h 宽限期运行 `ci/nix/prune-r2-cache.py`；外部 Fork PR 只读。
 
 ## 改 Wine
 
-Wine 源码在 `../wine-arm64ec`（分支 `amphora/exp-11.0-20261123b`；勿改动旧目录 `../proton-wine`）。提交信息照上游风格写（`ntdll: Do X.`）。改动验证直接推分支并在 `amphora-builder`（CI `build.yml`）编译产出纯净 runtime；如需临时往设备推单文件仅用于远端产物解包调试：
+- Android Wine 源码在 `../wine-arm64ec`（分支 `amphora/exp-11.0-20261123b`；勿改动旧目录 `../proton-wine`）。提交信息照上游风格写（`ntdll: Do X.`）。
+- 改动验证推分支后更新本仓库 `pins.json` 的 `android.wine.rev` 与 `hash`，通过同仓 PR 或推 `main` 由 CI 产出纯净 runtime；如需临时往设备推单文件仅用于远端产物解包调试：
 
 ```bash
 ANDROID_SERIAL=<device> dev/push.sh --tree <目录>   # 目录按 runtime 布局摆好
 ```
 
-## 发布
+## 发布与升级
 
-- 正式 runtime **只由 CI / GCP builder（`amphora-builder`，`c3-standard-22`）构建**（`.github/workflows/build.yml`，main 上发 Release）。不要用本机编译产物作为正式 runtime。
-- 升级 Wine 或 FEX：改 source `ref`，同时改重复写的值，即 `runtime.bst` 的 `WINE_COMMIT`，以及 `fex/fex.bst` 的 `FEX_COMMIT`、`FEX_DESCRIBE`。`ci/lint/check-pins.py` 会检查这几处是否一致。
-- 升级 DXVK 或 vkd3d-proton（跟 Proton tag 的子模块走）：改 source `ref` 和元素里的 `DXVK_COMMIT` / `DXVK_DESCRIBE`、`VKD3D_COMMIT` / `VKD3D_BUILD` / `VKD3D_DESCRIBE`（怎么得到这些值写在元素的注释里）；子模块的 commit 也要跟着对（嵌套的子模块是单独的 git source）。升级 Mesa：同步改 `elements/mesa/turnip.bst` 和 `elements/mesa/lavapipe.bst` 的 tarball、sha256 和 `MESA_VERSION`（`check-pins.py` 会检查两者一致），并看 `elements/mesa/patches/`、`patches-lvp/` 里的补丁上游有没有了。
-- `mesa/lavapipe.bst` 由 `.github/workflows/lavapipe.yml` 独立构建，仅用于云端 `device-smoke` CI，**不进 `runtime.bst`**（正式设备端 runtime 内置 Turnip 供 Adreno、Vulkan Wrapper 供非 Adreno，按 D4 2026-12-07 修订自动路由）。
-- DXVK、vkd3d-proton 的 64 位文件现在是 ARM64EC 而不是 Proton tag 的 ARM64X（要 Valve 打过补丁的 llvm-mingw，见 README）。
-- Release 出来后，在 `amphora-steam` 的 `sdk/src/main/assets/amphora/recipe.json` 按 `runtime.env` 更新配方。
+- **所有上游组件版本与哈希集中在 [pins.json](pins.json)**（单一真相来源，`ci/nix/check-pins.py` 校验格式与补丁目录）。
+- 正式 Android runtime 只由 `.github/workflows/build.yml` 在 `main` 上幂等发布 GitHub Release，并通过 `ci/open-recipe-pr.py` 自动向 `amphora-build/amphora` 提 `recipe.json` 更新 PR。
+- `android-lavapipe` 由 `.github/workflows/lavapipe.yml` 独立构建，仅用于云端 `device-smoke` CI，**不进 `android-runtime`**（正式设备端 runtime 内置 Turnip 供 Adreno、Vulkan Wrapper 供非 Adreno，按 D4 自动路由）。
+- DXVK、vkd3d-proton 的 64 位文件保持 ARM64EC（使用 `pins.json` 锁定的 `llvm-mingw`）。
+- 跨构建器/重大底层变更可用 `python3 ci/nix/diff-runtime.py <baseline.tar.xz> <candidate.tar.xz>` 做全量结构等价门禁（文件清单、ELF 16 KB 对齐/`NEEDED`/`SONAME`/`DF_1_NODELETE`/零 `/nix/store` RPATH、PE 导出表与 9 个图形 ARM64EC DLL `ExtraRFETable`）。
 
-## 检查（同 `.github/workflows/lint.yml`，兼容 macOS Bash 3.2 与 Linux）
+## 检查（同 `.github/workflows/lint.yml`，兼容 macOS 与 Linux）
 
 ```bash
-find . -name '*.sh' -not -path './.git/*' -not -path './.bst/*' -not -path './out/*' -exec shellcheck -S warning -f gcc ./bst {} +
-find . -name '*.sh' -not -path './.git/*' -not -path './.bst/*' -not -path './out/*' -print0 | xargs -0 -n1 bash -n
-bash -n ./bst
-find . -name '*.py' -not -path './.git/*' -not -path './.bst/*' -not -path './out/*' -print0 | xargs -0 python3 -m py_compile
-test -x bst
-python3 ci/lint/check-bst-inline-sh.py   # 需 pyyaml（若本机缺 pyyaml，由 CI lint.yml 兜底）
-python3 ci/lint/check-pins.py
+find ci/nix scripts dev -name '*.sh' -print0 | xargs -0 -n1 bash -n
+find ci/nix scripts dev -name '*.sh' -exec shellcheck -S warning -f gcc {} +
+find ci scripts -name '*.py' -print0 | xargs -0 python3 -m py_compile
+python3 ci/nix/check-pins.py .
+python3 -m unittest discover -s ci -p 'test_*.py' -v
+nix flake check --no-build
+nix eval --raw .#packages.x86_64-linux.android-runtime.drvPath
+nix eval --raw .#packages.x86_64-linux.android-lavapipe.drvPath
+nix eval --raw .#packages.aarch64-darwin.macos-runtime.drvPath
+nix eval --raw .#packages.aarch64-darwin.amphora-mac.drvPath
 ```
 
 ## 约定
 
-- 元素里的 `*-commands` 由 dash 执行，inline 只写 POSIX sh；长逻辑放 `scripts/*.sh`（沙箱里跑）。`ci/` 只放宿主上跑的工具。
-- API 水位只写在 `project.conf` 的 `target-triple`（API 30）；所有 ELF 要 16 KB 页对齐。
-- 新库放 `elements/libs/`，跟着第一个用到它的里程碑加。
-- 不在 BuildStream 外维护平行的构建配方；ccache 目录统一存在 BuildStream 的 CAS 里。
-- 提交信息：`<范围>: <说明>`，范围如 `wine`、`fex`、`dxvk`、`build`、`docs`。
+- `scripts/*.sh` 在 Nix 沙箱内运行（Linux 沙箱无 `/usr/bin/env`，脚本内生成的可执行包装脚本用 `#!$(command -v bash)` 或 `/bin/sh`）；`ci/` 只放宿主/CI 工具。
+- Android API 水位只写在 `pins.json` 的 `android.targetTriple`（API 30）；所有 Android ELF 必须 16 KB 页对齐，且最终 `android-runtime` 零 `/nix/store` RPATH 泄漏。
+- 不在 Nix Flake 外维护平行的构建配方；`tools/amphora-mac` 当前作为 macOS 运行时验证 CLI 冻结维护，不在其中继续堆积零依赖手搓基础库（未来按 D20 抽出标准 Cargo `amphora-core` 时统一替换）。
+- **纯开发期 / 无线上用户**：项目尚无外部线上用户，不为未发布版本背历史兼容包袱（如多版本 manifest/recipe 兜底、过渡格式双支持）；发现格式或协议不合理时，直接在关联仓同步收敛成一套最干净的统一定义。
+- 提交信息：`<范围>: <说明>`，范围如 `wine`、`fex`、`dxvk`、`macos`、`build`、`docs`。
