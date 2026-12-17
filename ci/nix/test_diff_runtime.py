@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import struct
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +15,7 @@ MOD_PATH = Path(__file__).resolve().parent / "diff-runtime.py"
 SPEC = importlib.util.spec_from_file_location("diff_runtime", MOD_PATH)
 assert SPEC and SPEC.loader
 diff_runtime = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = diff_runtime
 SPEC.loader.exec_module(diff_runtime)
 
 

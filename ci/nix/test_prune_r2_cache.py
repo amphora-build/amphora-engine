@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime
 import importlib.util
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,6 +15,7 @@ MOD_PATH = Path(__file__).resolve().parent / "prune-r2-cache.py"
 SPEC = importlib.util.spec_from_file_location("prune_r2_cache", MOD_PATH)
 assert SPEC and SPEC.loader
 prune_r2_cache = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = prune_r2_cache
 SPEC.loader.exec_module(prune_r2_cache)
 
 
