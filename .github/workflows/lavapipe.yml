@@ -6,7 +6,7 @@ name: lavapipe
 
 on:
   push:
-    branches: [main, feat/nix-multiplatform]
+    branches: [main]
     paths:
       - "flake.nix"
       - "flake.lock"
@@ -17,6 +17,7 @@ on:
       - "patches/android/mesa-lavapipe/**"
       - "scripts/lavapipe.sh"
       - "scripts/llvm.sh"
+      - "ci/nix/plan-runner.sh"
       - ".github/workflows/lavapipe.yml"
   pull_request:
     paths:
@@ -29,9 +30,18 @@ on:
       - "patches/android/mesa-lavapipe/**"
       - "scripts/lavapipe.sh"
       - "scripts/llvm.sh"
+      - "ci/nix/plan-runner.sh"
       - ".github/workflows/lavapipe.yml"
   workflow_dispatch:
     inputs:
+      runner:
+        description: Runner selection (auto uses amphora-builder when LLVM/Lavapipe misses R2 cache)
+        type: choice
+        options:
+          - auto
+          - ubuntu-24.04
+          - amphora-builder
+        default: auto
       release_tag:
         description: Optional immutable GitHub Release tag to publish Lavapipe HAL assets (e.g. lavapipe-mesa-26.3.1-v2)
         type: string
@@ -47,10 +57,78 @@ concurrency:
 
 env:
   R2_BUCKET: amphora-nix-cache
+  GCP_BUILDER_PROJECT: project-3571a829-3108-4d00-8c3
+  GCP_BUILDER_ZONE: us-central1-a
+  GCP_BUILDER_INSTANCE: amphora-builder
 
 jobs:
-  lavapipe:
+  plan:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      runs-on: ${{ steps.gcp.outputs.runs-on || '"ubuntu-24.04"' }}
+      use-gcp: ${{ steps.gcp.outputs.use-gcp || 'false' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check trust boundary and runner override
+        id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_REPO: ${{ github.repository }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
+          RUNNER_INPUT: ${{ inputs.runner || 'auto' }}
+          COMMIT_MSG: ${{ github.event.head_commit.message || '' }}
+        run: bash ci/nix/plan-runner.sh gate
+
+      - name: Install Determinate Nix for dry-run cache probe
+        if: steps.gate.outputs.need-probe == 'true'
+        run: bash ci/nix/setup-host.sh
+
+      - name: Configure R2 substituter for dry-run cache probe
+        if: steps.gate.outputs.need-probe == 'true'
+        env:
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${R2_PUBLIC_URL:-}" ]; then
+            echo "NIX_EXTRA_SUBSTITUTER=${R2_PUBLIC_URL%/}" >> "$GITHUB_ENV"
+          elif [ -n "${R2_ENDPOINT:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            sudo mkdir -p /root/.aws
+            umask 077
+            printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\nregion = auto\n' \
+              "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" | sudo tee /root/.aws/credentials >/dev/null
+            sudo chmod 600 /root/.aws/credentials
+            touch "$RUNNER_TEMP/nix-daemon-aws-creds"
+            echo "NIX_EXTRA_SUBSTITUTER=s3://${R2_BUCKET}?endpoint=${R2_ENDPOINT}&region=auto" >> "$GITHUB_ENV"
+          fi
+
+      - name: Probe exact Nix cache misses for android-lavapipe
+        id: probe
+        if: steps.gate.outputs.need-probe == 'true'
+        run: bash ci/nix/plan-runner.sh probe .#android-lavapipe
+
+      - name: Cleanup ephemeral nix-daemon R2 credentials
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/nix-daemon-aws-creds" ]; then
+            sudo rm -f /root/.aws/credentials
+            rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
+          fi
+
+      - name: Start amphora-builder when heavy build is needed
+        id: gcp
+        if: steps.gate.outputs.want-gcp == 'true' || steps.probe.outputs.want-gcp == 'true'
+        env:
+          GCP_BUILDER_SA_KEY: ${{ secrets.GCP_BUILDER_SA_KEY }}
+        run: bash ci/nix/plan-runner.sh start-gcp
+
+  lavapipe:
+    needs: plan
+    runs-on: ${{ fromJSON(needs.plan.outputs.runs-on) }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7

@@ -311,7 +311,6 @@ let
   llvm = pkgs.stdenvNoCC.mkDerivation {
     pname = "amphora-android-llvm";
     version = llvmSpec.version;
-    dontUnpack = true;
     dontFixup = true;
     dontStrip = true;
     dontUseCmakeConfigure = true;
