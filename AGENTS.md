@@ -17,7 +17,7 @@ Amphora 多平台 runtime 的纯 Nix Flake 构建仓库：统一构建 Android A
   - 精确锁定 `pins.json` 的 `macos.deploymentTarget`（`27.0`）与 `macos.xcodeSdkBuild`（`26B118`，对应 `Xcode_27.2.app`），本机 M4 Pro 与 `xcode-27` 共享 R2 缓存。
 - **R2 二进制缓存策略（[ci/nix/push-cache.sh](ci/nix/push-cache.sh)）**：
   - 受信任同仓分支 / PR / `workflow_dispatch` 使用 `--no-prune` 追加上传新闭包（不覆盖 `main` root、不裁剪）；
-  - 仅 `refs/heads/main` 更新 `roots/<target>.json` 并按 1 h 宽限期运行 `ci/nix/prune-r2-cache.py`；外部 Fork PR 只读。
+  - 仅 `refs/heads/main` 更新 `roots/<target>.json` 并按 24 h 宽限期运行 `ci/nix/prune-r2-cache.py`；外部 Fork PR 只读。
 
 ## 改 Wine
 
@@ -31,7 +31,7 @@ ANDROID_SERIAL=<device> dev/push.sh --tree <目录>   # 目录按 runtime 布局
 ## 发布与升级
 
 - **所有上游组件版本与哈希集中在 [pins.json](pins.json)**（单一真相来源，`ci/nix/check-pins.py` 校验格式与补丁目录）。
-- 正式 Android runtime 只由 `.github/workflows/build.yml` 在 `main` 上幂等发布 GitHub Release，并通过 `ci/open-recipe-pr.py` 自动向 `amphora-build/amphora` 提 `recipe.json` 更新 PR。
+- 正式 Android runtime 只由 `.github/workflows/build.yml` 在 `main` 上幂等发布 GitHub Release，并通过 `ci/open-recipe-pr.py` 自动向 `amphora-build/amphora` `main` 推送 `recipe.json` 更新。
 - `android-lavapipe` 由 `.github/workflows/lavapipe.yml` 独立构建，仅用于云端 `device-smoke` CI，**不进 `android-runtime`**（正式设备端 runtime 内置 Turnip 供 Adreno、Vulkan Wrapper 供非 Adreno，按 D4 自动路由）。
 - DXVK、vkd3d-proton 的 64 位文件保持 ARM64EC（使用 `pins.json` 锁定的 `llvm-mingw`）。
 - 跨构建器/重大底层变更可用 `python3 ci/nix/diff-runtime.py <baseline.tar.xz> <candidate.tar.xz>` 做全量结构等价门禁（文件清单、ELF 16 KB 对齐/`NEEDED`/`SONAME`/`DF_1_NODELETE`/零 `/nix/store` RPATH、PE 导出表与 9 个图形 ARM64EC DLL `ExtraRFETable`）。
@@ -44,6 +44,7 @@ find ci/nix scripts dev -name '*.sh' -exec shellcheck -S warning -f gcc {} +
 find ci scripts -name '*.py' -print0 | xargs -0 python3 -m py_compile
 python3 ci/nix/check-pins.py .
 python3 -m unittest discover -s ci -p 'test_*.py' -v
+python3 -m unittest discover -s ci/nix -p 'test_*.py' -v
 nix flake check --no-build
 nix eval --raw .#packages.x86_64-linux.android-runtime.drvPath
 nix eval --raw .#packages.x86_64-linux.android-lavapipe.drvPath

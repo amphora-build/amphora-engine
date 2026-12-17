@@ -135,18 +135,19 @@ let
     configureFlags = [ "--enable-static" "--disable-shared" ];
   };
 
-  pcre2 = androidLib.mkAndroidCmake {
+  pcre2 = androidLib.mkAndroidAutotools {
     pname = "android-pcre2";
     version = L.pcre2.version;
     src = fetchTar L.pcre2;
-    cmakeFlags = [
-      "-DBUILD_SHARED_LIBS=OFF"
-      "-DBUILD_STATIC_LIBS=ON"
-      "-DPCRE2_BUILD_PCRE2GREP=OFF"
-      "-DPCRE2_BUILD_TESTS=OFF"
-      "-DPCRE2_SUPPORT_UNICODE=ON"
-      "-DPCRE2_SUPPORT_JIT=ON"
+    configureFlags = [
+      "--enable-static"
+      "--disable-shared"
+      "--enable-unicode"
+      "--enable-jit"
     ];
+    postInstall = ''
+      rm -rf "$out/usr/bin" "$out/usr/share"
+    '';
   };
 
   dav1d = androidLib.mkAndroidMeson {

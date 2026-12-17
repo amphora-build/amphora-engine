@@ -28,6 +28,7 @@ jobs:
           find ci scripts -name '*.py' -print0 | xargs -0 python3 -m py_compile
           python3 ci/nix/check-pins.py .
           python3 -m unittest discover -s ci -p 'test_*.py' -v
+          python3 -m unittest discover -s ci/nix -p 'test_*.py' -v
 
       - name: Nix flake check & cross-system evaluation
         run: |

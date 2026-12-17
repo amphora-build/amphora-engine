@@ -178,72 +178,6 @@ let
         runHook postInstall
       '';
     } // (commonEnv sysroot) // extraEnv);
-
-  mkAndroidCmake =
-    { pname
-    , version
-    , src
-    , deps ? [ ]
-    , nativeBuildInputs ? [ ]
-    , cmakeFlags ? [ ]
-    , extraEnv ? { }
-    , postInstall ? ""
-    }:
-    let
-      sysroot = mkAndroidSysroot pname deps;
-    in
-    pkgs.stdenvNoCC.mkDerivation ({
-      inherit pname version src;
-      dontFixup = true;
-      dontStrip = true;
-      dontUseCmakeConfigure = true;
-      dontUseNinjaBuild = true;
-      nativeBuildInputs = [
-        pkgs.cmake
-        pkgs.ninja
-        pkgs.pkg-config-unwrapped
-        pkgs.coreutils
-        pkgs.findutils
-      ] ++ nativeBuildInputs;
-
-      configurePhase = ''
-        patchShebangs --build .
-        runHook preConfigure
-        cmake -S . -B _build -G Ninja \
-          -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_INSTALL_PREFIX=/usr \
-          -DCMAKE_INSTALL_LIBDIR=lib \
-          -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-          -DCMAKE_C_COMPILER="${ndkBin}/${targetTriple}-clang" \
-          -DCMAKE_CXX_COMPILER="${ndkBin}/${targetTriple}-clang++" \
-          -DCMAKE_AR="${ndkBin}/llvm-ar" \
-          -DCMAKE_RANLIB="${ndkBin}/llvm-ranlib" \
-          -DCMAKE_STRIP="${ndkBin}/llvm-strip" \
-          -DCMAKE_C_FLAGS="-fPIC -O2 -I${sysroot}/usr/include" \
-          -DCMAKE_CXX_FLAGS="-fPIC -O2 -I${sysroot}/usr/include" \
-          -DCMAKE_SHARED_LINKER_FLAGS="-L${sysroot}/usr/lib -Wl,-z,max-page-size=16384 -Wl,--allow-shlib-undefined" \
-          -DCMAKE_PREFIX_PATH="${sysroot}/usr" \
-          -DCMAKE_FIND_ROOT_PATH="${sysroot}" \
-          -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
-          -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
-          -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
-          ${lib.escapeShellArgs cmakeFlags}
-        runHook postConfigure
-      '';
-
-      buildPhase = ''
-        runHook preBuild
-        cmake --build _build -j"$NIX_BUILD_CORES"
-        runHook postBuild
-      '';
-
-      installPhase = ''
-        runHook preInstall
-        DESTDIR="$out" cmake --install _build
-        ${postInstall}
-        runHook postInstall
-      '';
-    } // (commonEnv sysroot) // extraEnv);
 in
 {
   inherit
@@ -255,6 +189,5 @@ in
     commonEnv
     mkAndroidAutotools
     mkAndroidMeson
-    mkAndroidCmake
     ;
 }

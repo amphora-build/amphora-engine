@@ -229,7 +229,7 @@ def push_recipe_bump(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Push a recipe.json bump to amphora-build/amphora main.")
-    parser.add_argument("--runtime-env", type=Path, required=True, help="Path to runtime.env from runtime.bst")
+    parser.add_argument("--runtime-env", type=Path, required=True, help="Path to runtime.env from android-runtime")
     parser.add_argument("--target-repo", default="amphora-build/amphora")
     parser.add_argument("--base-branch", default="main")
     parser.add_argument("--engine-repo", default=os.environ.get("GITHUB_REPOSITORY", "amphora-build/amphora-engine"))

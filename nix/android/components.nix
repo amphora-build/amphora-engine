@@ -119,9 +119,12 @@ let
     dontUseCmakeConfigure = true;
     dontUseNinjaBuild = true;
     nativeBuildInputs = [
-      pkgs.meson pkgs.ninja pkgs.bison pkgs.flex pkgs.pkg-config pyMesa pkgs.glslang
+      pkgs.meson pkgs.ninja pkgs.bison pkgs.flex pkgs.pkg-config pyMesa pkgs.glslang pkgs.patchelf
       pkgs.gcc pkgs.binutils pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gawk pkgs.gnugrep
     ];
+    postPatch = ''
+      patchShebangs --build .
+    '';
     TARGET_TRIPLE = A.targetTriple;
     ANDROID_NDK_HOME = "${androidNdk}";
     GLSLANG_ROOT = "${pkgs.glslang}";

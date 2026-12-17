@@ -79,7 +79,7 @@ install_tree() {
   so="$root/lib/libvulkan_wrapper.so"
   cp "$OUT/build/src/vulkan/wrapper/libvulkan_wrapper.so" "$so"
   if command -v patchelf >/dev/null 2>&1; then
-    patchelf --remove-rpath "$so"
+    patchelf --page-size 16384 --remove-rpath "$so"
   fi
   printf 'WRAPPER_COMMIT=%s\n' "$WRAPPER_COMMIT" > "$root/amphora-wrapper.env"
 

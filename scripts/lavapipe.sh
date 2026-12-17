@@ -94,23 +94,36 @@ install_tree() {
   # Provide a ready-to-drop-in Android vendor HAL copy with SONAME=vulkan.lvp.so.
   hal="$root/lib/vulkan.lvp.so"
   cp "$so" "$hal"
-  patchelf --set-soname vulkan.lvp.so "$hal"
+  patchelf --page-size 16384 --set-soname vulkan.lvp.so "$hal"
 
-  "$NDK_BIN/llvm-readelf" --dyn-syms -W "$so" | grep -q ' HMI$' || {
-    echo "libvulkan_lvp.so does not export HMI" >&2
-    exit 1
-  }
-  if "$NDK_BIN/llvm-readelf" -dW "$so" | grep NEEDED | grep -qv \
-      -e '\[libc\.so\]' -e '\[libdl\.so\]' -e '\[libm\.so\]' -e '\[liblog\.so\]' -e '\[libz\.so\]' \
-      -e '\[libcutils\.so\]' -e '\[libhardware\.so\]' -e '\[libsync\.so\]' -e '\[libnativewindow\.so\]'; then
-    echo "libvulkan_lvp.so: unexpected NEEDED entries:" >&2
-    "$NDK_BIN/llvm-readelf" -dW "$so" | grep NEEDED >&2
-    exit 1
-  fi
-  if "$NDK_BIN/llvm-readelf" -dW "$so" | grep -q -e RUNPATH -e RPATH; then
-    echo "libvulkan_lvp.so has a RUNPATH" >&2
-    exit 1
-  fi
+  local bin expected_soname soname
+  for bin in "$so" "$hal"; do
+    expected_soname="$(basename "$bin")"
+    if "$NDK_BIN/llvm-readelf" -lW "$bin" | awk '$1 == "LOAD" { print $NF }' | grep -qv '^0x4000$'; then
+      echo "$expected_soname: LOAD segments are not 16 KB aligned" >&2
+      exit 1
+    fi
+    soname="$("$NDK_BIN/llvm-readelf" -dW "$bin" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')"
+    if [ "$soname" != "$expected_soname" ]; then
+      echo "$expected_soname: unexpected SONAME '${soname:-<none>}'" >&2
+      exit 1
+    fi
+    "$NDK_BIN/llvm-readelf" --dyn-syms -W "$bin" | grep -q ' HMI$' || {
+      echo "$expected_soname does not export HMI" >&2
+      exit 1
+    }
+    if "$NDK_BIN/llvm-readelf" -dW "$bin" | grep NEEDED | grep -qv \
+        -e '\[libc\.so\]' -e '\[libdl\.so\]' -e '\[libm\.so\]' -e '\[liblog\.so\]' -e '\[libz\.so\]' \
+        -e '\[libcutils\.so\]' -e '\[libhardware\.so\]' -e '\[libsync\.so\]' -e '\[libnativewindow\.so\]'; then
+      echo "$expected_soname: unexpected NEEDED entries:" >&2
+      "$NDK_BIN/llvm-readelf" -dW "$bin" | grep NEEDED >&2
+      exit 1
+    fi
+    if "$NDK_BIN/llvm-readelf" -dW "$bin" | grep -q -e RUNPATH -e RPATH; then
+      echo "$expected_soname has a RUNPATH/RPATH" >&2
+      exit 1
+    fi
+  done
 
   {
     echo "MESA_VERSION=$MESA_VERSION"

@@ -54,7 +54,7 @@ permissions:
 
 concurrency:
   group: lavapipe-nix-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   R2_BUCKET: amphora-nix-cache

@@ -162,17 +162,75 @@ def delete_keys(bucket: str, endpoint: str, keys: list[str]) -> int:
                     bucket,
                     "--delete",
                     f"file://{tmp}",
+                    "--output",
+                    "json",
                 ],
                 capture_output=True,
                 text=True,
             )
             if r.returncode != 0:
                 raise RuntimeError(f"delete-objects failed: {r.stderr.strip()}")
+            if r.stdout.strip():
+                try:
+                    resp = json.loads(r.stdout)
+                except json.JSONDecodeError as exc:
+                    raise RuntimeError(f"delete-objects returned invalid JSON: {exc}") from exc
+                errors = resp.get("Errors") or []
+                if errors:
+                    sample = ", ".join(
+                        f"{e.get('Key', '?')}:{e.get('Code', '?')}({e.get('Message', '')})"
+                        for e in errors[:5]
+                    )
+                    raise RuntimeError(
+                        f"delete-objects reported {len(errors)} partial error(s): {sample}"
+                    )
             deleted += len(batch)
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
     return deleted
+
+
+def load_sibling_root_hashes(
+    bucket: str,
+    endpoint: str,
+    root_keys: list[str],
+    own_root_key: str,
+) -> set[str]:
+    """Read every sibling `roots/*.json` manifest fail-closed.
+
+    Any missing, truncated, malformed, or empty root manifest aborts pruning so a
+    corrupt/transient read can never wipe another target's cached closure.
+    """
+    sibling_hashes: set[str] = set()
+    for rk in root_keys:
+        if not rk.endswith(".json") or rk == own_root_key:
+            continue
+        raw = get_object_text(bucket, endpoint, rk)
+        if not raw:
+            raise RuntimeError(f"sibling root manifest {rk} was empty or disappeared during prune")
+        try:
+            doc = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"sibling root manifest {rk} is malformed JSON: {exc}") from exc
+        if not isinstance(doc, dict) or not isinstance(doc.get("hashes"), list):
+            raise RuntimeError(f"sibling root manifest {rk} has invalid schema (expected object with list 'hashes')")
+        valid = [h for h in doc["hashes"] if isinstance(h, str) and len(h) == 32]
+        if not valid:
+            raise RuntimeError(f"sibling root manifest {rk} contains 0 valid store hashes; refusing to prune")
+        sibling_hashes.update(valid)
+        print(f"Preserving {len(valid)} store hashes from sibling root {rk}.")
+    return sibling_hashes
+
+
+def extract_nar_urls(narinfo_body: str) -> list[str]:
+    urls: list[str] = []
+    for line in narinfo_body.splitlines():
+        if line.startswith("URL:"):
+            nar_rel = line.split(":", 1)[1].strip().lstrip("/")
+            if nar_rel:
+                urls.append(nar_rel)
+    return urls
 
 
 def resolve_closure_hashes(store_paths: list[str]) -> list[str]:
@@ -200,8 +258,8 @@ def plan_stale_deletions(
 
     Always returns stale `.narinfo` keys separately from `nar/*` keys so callers
     can delete `.narinfo` before `nar/*` and never expose dangling pointers.
-    Objects newer than `min_age_seconds` are skipped to prevent racing against
-    concurrent pushes whose `roots/<target>.json` has not been committed yet.
+    Objects newer than `min_age_seconds` (or with missing timestamps when grace is
+    enabled) are skipped to prevent racing against concurrent pushes.
     """
     cutoff = now - datetime.timedelta(seconds=max(0, min_age_seconds))
     stale_narinfos: list[str] = []
@@ -216,7 +274,7 @@ def plan_stale_deletions(
             continue
         if (is_narinfo and k in live_narinfo_keys) or (is_nar and k in live_nar_keys):
             continue
-        if min_age_seconds > 0 and mtime is not None and mtime > cutoff:
+        if min_age_seconds > 0 and (mtime is None or mtime > cutoff):
             skipped_recent += 1
             continue
         if is_narinfo:
@@ -224,6 +282,24 @@ def plan_stale_deletions(
         else:
             stale_nars.append(k)
     return stale_narinfos, stale_nars, skipped_recent
+
+
+def find_skipped_recent_narinfos(
+    all_objects: list[tuple[str, datetime.datetime | None]],
+    live_narinfo_keys: set[str],
+    now: datetime.datetime,
+    min_age_seconds: int,
+) -> list[str]:
+    if min_age_seconds <= 0:
+        return []
+    cutoff = now - datetime.timedelta(seconds=min_age_seconds)
+    out: list[str] = []
+    for k, mtime in all_objects:
+        if not k.endswith(".narinfo") or k in live_narinfo_keys:
+            continue
+        if mtime is None or mtime > cutoff:
+            out.append(k)
+    return out
 
 
 def main() -> int:
@@ -236,8 +312,8 @@ def main() -> int:
     ap.add_argument(
         "--min-age-seconds",
         type=int,
-        default=3600,
-        help="Grace window (seconds) before deleting unreferenced objects to avoid racing concurrent pushes (default: 3600)",
+        default=86400,
+        help="Grace window (seconds) before deleting unreferenced objects to avoid racing concurrent pushes or PR merges (default: 86400)",
     )
     ap.add_argument("--dry-run", action="store_true", help="Print what would be deleted without modifying R2")
     args = ap.parse_args()
@@ -269,25 +345,26 @@ def main() -> int:
         put_object_json(args.bucket, args.endpoint, root_key, root_doc)
     print(f"Updated root {root_key} with {len(target_hashes)} store hashes (dry_run={args.dry_run}).")
 
+    # List bucket objects BEFORE reading sibling roots so any sibling root committed
+    # concurrently after the listing is seen and its referenced objects are never purged.
+    all_objects = list_all_objects(args.bucket, args.endpoint)
+    now = datetime.datetime.now(datetime.timezone.utc)
+
     # Collect union of all target roots so updating one target preserves the latest closure of other targets.
     live_hashes = set(target_hashes)
     root_keys = list_all_keys(args.bucket, args.endpoint, prefix="roots/")
-    for rk in root_keys:
-        if not rk.endswith(".json") or rk == root_key:
-            continue
-        raw = get_object_text(args.bucket, args.endpoint, rk)
-        if not raw:
-            continue
-        try:
-            doc = json.loads(raw)
-            other = doc.get("hashes", [])
-            live_hashes.update(h for h in other if isinstance(h, str) and len(h) == 32)
-            print(f"Preserving {len(other)} store hashes from sibling root {rk}.")
-        except json.JSONDecodeError:
-            print(f"warning: skipping malformed root manifest {rk}", file=sys.stderr)
+    live_hashes.update(load_sibling_root_hashes(args.bucket, args.endpoint, root_keys, root_key))
 
-    # Resolve every live .narinfo -> referenced NAR URL(s) concurrently.
+    # Resolve every live .narinfo (plus recent unrooted .narinfos protected by the grace
+    # window, whose referenced nar/* blobs may be older via content deduplication) -> NAR URLs.
     live_narinfo_keys = {f"{h}.narinfo" for h in live_hashes}
+    recent_narinfo_keys = find_skipped_recent_narinfos(
+        all_objects=all_objects,
+        live_narinfo_keys=live_narinfo_keys,
+        now=now,
+        min_age_seconds=args.min_age_seconds,
+    )
+    narinfo_keys_to_inspect = sorted(live_narinfo_keys | set(recent_narinfo_keys))
     live_nar_keys: set[str] = set()
     missing_narinfo = 0
 
@@ -295,21 +372,18 @@ def main() -> int:
         return key, get_object_text(args.bucket, args.endpoint, key)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
-        for _, body in pool.map(_fetch_narinfo, sorted(live_narinfo_keys)):
+        for key, body in pool.map(_fetch_narinfo, narinfo_keys_to_inspect):
             if body is None:
-                missing_narinfo += 1
+                if key in live_narinfo_keys:
+                    missing_narinfo += 1
                 continue
-            for line in body.splitlines():
-                if line.startswith("URL:"):
-                    nar_rel = line.split(":", 1)[1].strip().lstrip("/")
-                    if nar_rel:
-                        live_nar_keys.add(nar_rel)
+            live_nar_keys.update(extract_nar_urls(body))
 
     if missing_narinfo:
         print(f"note: {missing_narinfo} live hashes had no .narinfo in R2 (expected if provided by cache.nixos.org).")
+    if recent_narinfo_keys:
+        print(f"Protected NAR targets for {len(recent_narinfo_keys)} recent unrooted .narinfo file(s).")
 
-    all_objects = list_all_objects(args.bucket, args.endpoint)
-    now = datetime.datetime.now(datetime.timezone.utc)
     stale_narinfos, stale_nars, skipped_recent = plan_stale_deletions(
         all_objects=all_objects,
         live_narinfo_keys=live_narinfo_keys,

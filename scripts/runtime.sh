@@ -298,6 +298,7 @@ done
 while IFS= read -r -d '' f; do
   "$NDK_BIN/llvm-readelf" -h "$f" >/dev/null 2>&1 || continue
   rel="${f#"$STAGE"/}"
+  dyn_sec="$("$NDK_BIN/llvm-readelf" -dW "$f")"
   while IFS= read -r needed; do
     [ -n "$needed" ] || continue
     # H6: never let runtime ELFs link libandroid.so or libandroid_runtime.so directly;
@@ -318,7 +319,19 @@ while IFS= read -r -d '' f; do
     fi
     echo "H6: $rel has unexpected DT_NEEDED '$needed'" >&2
     exit 1
-  done < <("$NDK_BIN/llvm-readelf" -dW "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+  done < <(printf '%s\n' "$dyn_sec" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+  while IFS= read -r rp; do
+    [ -n "$rp" ] || continue
+    IFS=':' read -ra rp_entries <<< "$rp"
+    for rpe in "${rp_entries[@]}"; do
+      case "$rpe" in
+        /*)
+          echo "H6: $rel has forbidden absolute RPATH/RUNPATH '$rpe'" >&2
+          exit 1
+          ;;
+      esac
+    done
+  done < <(printf '%s\n' "$dyn_sec" | sed -En 's/.*\((RPATH|RUNPATH)\).*\[([^]]*)\]/\2/p')
   if [ "$rel" != "lib/wine/aarch64-unix/wineandroid.so" ]; then
     if grep -aFq "libandroid.so" "$f" || grep -aFq "libandroid_runtime.so" "$f"; then
       echo "H6: $rel references forbidden libandroid.so / libandroid_runtime.so" >&2
@@ -383,12 +396,12 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 . "$FONTS_ROOT/amphora-cjk-fonts.env"
 : "${CJK_FONTS_VERSION:?amphora-cjk-fonts.env has no CJK_FONTS_VERSION}" "${CJK_FONTS_HASH:?amphora-cjk-fonts.env has no CJK_FONTS_HASH}"
 # A release is named after its archive and recipes pin it by name and hash, so
-# the name must change with anything that changes the content.
-syslibs_hash="$( ( cd "$STAGE/lib" && LC_ALL=C sha256sum "${syslibs[@]}" "${gst_plugins[@]}" ) | sha256sum | cut -c1-8 )"
-graphics="$(printf 'fex=%s+%s\ndxvk=%s+%s+%s\nvkd3d-proton=%s+%s+%s\nmesa=%s+%s\nwrapper=%s\nmesa-wgl=%s+%s\nfossilize=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nsyslibs=%s\npe-strip=all\narchive=tar.xz\n' \
+# the name must change with anything that changes the staged content.
+stage_hash="$( ( cd "$STAGE" && find . -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 sha256sum ) | sha256sum | cut -c1-8 )"
+graphics="$(printf 'fex=%s+%s\ndxvk=%s+%s+%s\nvkd3d-proton=%s+%s+%s\nmesa=%s+%s\nwrapper=%s\nmesa-wgl=%s+%s\nfossilize=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nstage=%s\npe-strip=all\narchive=tar.xz\n' \
   "$FEX_COMMIT" "$FEX_PATCHES" "$DXVK_COMMIT" "$DXVK_PATCHES" "${DXVK_SCRIPT:-none}" "$VKD3D_COMMIT" "$VKD3D_PATCHES" "${VKD3D_SCRIPT:-none}" "$MESA_VERSION" "$MESA_PATCHES" "$WRAPPER_COMMIT" "$MESA_WGL_VERSION" "$MESA_WGL_SCRIPT" \
   "$FOSSILIZE_COMMIT" "$FOSSILIZE_PATCHES" \
-  "$FONTS_VERSION" "$FONTS_HASH" "$CJK_FONTS_VERSION" "$CJK_FONTS_HASH" "$syslibs_hash" |
+  "$FONTS_VERSION" "$FONTS_HASH" "$CJK_FONTS_VERSION" "$CJK_FONTS_HASH" "$stage_hash" |
   sha256sum | cut -c1-8)"
 name="amphora-wine-${version}-${commit12}-fex-$(printf '%s' "$FEX_COMMIT" | cut -c1-7)-gfx-${graphics}"
 

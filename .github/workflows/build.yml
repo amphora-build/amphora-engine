@@ -293,13 +293,12 @@ jobs:
               --notes "$notes" "${files[@]}"
           fi
 
-      - name: Open recipe update PR in amphora
+      - name: Push recipe.json bump to amphora main
         if: >-
           github.ref == 'refs/heads/main' &&
           github.event_name != 'pull_request' &&
           github.event_name != 'schedule' &&
           steps.publish.outcome == 'success'
-        continue-on-error: true
         env:
           AMPHORA_PR_TOKEN: ${{ secrets.AMPHORA_PR_TOKEN }}
           GITHUB_SHA: ${{ github.sha }}

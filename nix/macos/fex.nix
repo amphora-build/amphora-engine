@@ -58,7 +58,20 @@ pkgs.stdenvNoCC.mkDerivation {
     ${ccacheLib.shellLib}
     amphora_ccache_init macos fex
 
-    export PATH="${llvmMingw}/bin:$PATH"
+    # Wrap llvm-mingw compilers through amphora_ccache_wrap (hashing clang-23 + *.cfg)
+    # rather than FEX's built-in -DENABLE_CCACHE=True, which overrides CCACHE_SLOPPINESS
+    # and bypasses Nix-safe content-hashed CCACHE_COMPILERCHECK.
+    WRAP="$PWD/_ccache-wrap"
+    CLANG_BIN="$(readlink -f "${llvmMingw}/bin/clang")"
+    MINGW_CFGS=()
+    while IFS= read -r cfg; do
+      [ -n "$cfg" ] && MINGW_CFGS+=("$cfg")
+    done < <(find "${llvmMingw}/bin" -maxdepth 1 -name '*.cfg' | sort)
+    for triple in aarch64-w64-mingw32 arm64ec-w64-mingw32; do
+      amphora_ccache_wrap "$WRAP" "$triple-clang" "${llvmMingw}/bin/$triple-clang" "$CLANG_BIN" "''${MINGW_CFGS[@]}"
+      amphora_ccache_wrap "$WRAP" "$triple-clang++" "${llvmMingw}/bin/$triple-clang++" "$CLANG_BIN" "''${MINGW_CFGS[@]}"
+    done
+    export PATH="$WRAP:${llvmMingw}/bin:$PATH"
 
     common=(
       -G Ninja
