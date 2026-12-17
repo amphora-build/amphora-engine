@@ -13,29 +13,29 @@ Full repro data and device logs are tracked in
 
 ## Patch governance & 3-tier lifecycle policy
 
-- **Single fork rule**: only `proton-wine` carries a maintained fork branch (`amphora/exp-11.0-20261123b`). DXVK, vkd3d-proton, Mesa, FEX, and Fossilize carry **zero forks** — every local change lives as an isolated semantic patch file under `elements/<comp>/patches/` and MUST enter `scripts/runtime.sh`'s `gfx-*` fingerprint hash.
+- **Single fork rule**: only `proton-wine` carries a maintained fork branch (`amphora/exp-11.0-20261123b`). DXVK, vkd3d-proton, Mesa, FEX, and Fossilize carry **zero forks** — every local change lives as an isolated semantic patch file under `patches/{android,common,macos}/<comp>/`; Android-shipped patches MUST enter `scripts/runtime.sh`'s `gfx-*` fingerprint hash.
 - **3-tier lifecycle ledger**:
   - **Class A (Upstreamable / temporary)**: real upstream bugs (e.g., `signal_arm64ec.c` SEH guard, `uffd_tmp_defs.h`, `iphlpapi`, `u_gralloc_fallback`, FEX `suspend-all-threads`). Must state **`Drop our patch when`** and be deleted as soon as the pinned upstream tag includes it (e.g., `maximum-processors-off-by-one.patch` on the next FEX bump past `0188aff2b5`).
   - **Class B (Upstream WONTFIX / Android-permanent)**: e.g., `dxvk-keyed-mutex-kmt-fallback.patch`, `unixlib-android.patch`, `turnip-kgsl-preserve-tp-ubwc-flag-hint.patch`. Must carry (1) a paired minimal regression probe (e.g., `tools/keyedmutex/keyedmutex64.exe`), (2) 1 isolated file per issue avoiding hot shared code, and (3) an explicit long-term exit condition.
-  - **Class C (CI-only)**: `elements/mesa/patches-lvp/*.patch` — never ships in `runtime.bst`.
+  - **Class C (CI-only)**: `patches/android/mesa-lavapipe/*.patch` — never ships in `.#android-runtime`.
 
 ## Patch inventory
 
 | Patch / fix | Applies to | Upstream | Status | Drop our patch when | Rebase risk |
 |---|---|---|---|---|---|
 | `wine-arm64ec@11aac92d08a` — `__NR_userfaultfd` on aarch64 | `proton-wine` branch (`dlls/ntdll/unix/uffd_tmp_defs.h`) | ValveSoftware/wine | [Packet 1](#1-valve-protonwine-__nr_userfaultfd-hardcoded-to-i386-374) | Valve fixes the syscall number (or uses `<asm/unistd.h>`) | trivial |
-| `elements/mesa/patches/gralloc-fallback-qcom-ubwc-without-gmsm.patch` | `mesa/turnip.bst` | mesa/mesa (`freedreno`) | [Packet 2](#2-mesa-turnipkgsl-ubwc-flag-missed-on-modern-qti-gralloc) | equivalent merged in a release we pin | low (5-line `else if`, one `#ifdef` block) |
-| `elements/mesa/patches/turnip-kgsl-preserve-tp-ubwc-flag-hint.patch` | `mesa/turnip.bst` | mesa/mesa (`freedreno`) | [Packet 3](#3-mesa-turnipkgsl-preserve-tp_ubwc_flag_hint-set-by-host-driver) | equivalent merged in a release we pin | low–medium (`tu_cmd_buffer.cc` sees regular churn; the `magic_regs` switch itself is stable) |
-| `elements/fex/patches/suspend-all-threads-unlock.patch` | `fex/fex.bst` | FEX-Emu/FEX | [Packet 4](#4-fex-suspendallthreads-ab-ba-deadlock-at-process-exit) | equivalent merged upstream | medium (~90 lines × 2 files; `Module.cpp` changes often, `SuspendAllThreads` rarely) |
+| `patches/android/mesa-turnip/gralloc-fallback-qcom-ubwc-without-gmsm.patch` | `.#android-turnip` | mesa/mesa (`freedreno`) | [Packet 2](#2-mesa-turnipkgsl-ubwc-flag-missed-on-modern-qti-gralloc) | equivalent merged in a release we pin | low (5-line `else if`, one `#ifdef` block) |
+| `patches/android/mesa-turnip/turnip-kgsl-preserve-tp-ubwc-flag-hint.patch` | `.#android-turnip` | mesa/mesa (`freedreno`) | [Packet 3](#3-mesa-turnipkgsl-preserve-tp_ubwc_flag_hint-set-by-host-driver) | equivalent merged in a release we pin | low–medium (`tu_cmd_buffer.cc` sees regular churn; the `magic_regs` switch itself is stable) |
+| `patches/android/fex/suspend-all-threads-unlock.patch` | `.#android-fex` | FEX-Emu/FEX | [Packet 4](#4-fex-suspendallthreads-ab-ba-deadlock-at-process-exit) | equivalent merged upstream | medium (~90 lines × 2 files; `Module.cpp` changes often, `SuspendAllThreads` rarely) |
 | `wine-arm64ec@5bd1d72eabc` — uninitialized/stale `size` in `dns_info_alloc()` | `proton-wine` branch (`dlls/iphlpapi/iphlpapi_main.c`) | winehq/wine + ValveSoftware/wine | [Packet 5](#5-wine-iphlpapi-uninitialized--stale-buffer-size-in-dns_info_alloc) | equivalent merged upstream | trivial |
 | `wine-arm64ec@e918d1385b` — ARM64EC SEH unwind progress guard in `call_seh_handlers()` | `proton-wine` branch (`dlls/ntdll/signal_arm64ec.c`) | winehq/wine + ValveSoftware/wine | upstreamable (mirrors `d5c3d165d9` on `signal_arm64.c`; stops infinite spin when an ARM64EC entry thunk lacks `ExtraRFETable`) | equivalent merged upstream | trivial |
-| `elements/dxvk/patches/dxvk-keyed-mutex-kmt-fallback.patch` | `dxvk/dxvk.bst` | doitsujin/dxvk (`#5967` rejected WONTFIX for non-exportable fences) | carry-local (Turnip KGSL lacks `OPAQUE_FD` timeline semaphore export; covered by `tools/keyedmutex/keyedmutex64.exe` + Y700 UE5 PUKEY) | Turnip KGSL supports `OPAQUE_FD` timeline semaphore export/import | low–medium (`dxvk_image.cpp`, `dxvk_fence.cpp`, `d3d11_{device,resource,texture}.cpp`) |
-| `elements/fex/patches/maximum-processors-off-by-one.patch` | `fex/fex.bst` | FEX-Emu/FEX | **merged upstream** (`0188aff2b5`, 2026-12-10, `#6228`) | drop on next FEX bump past `0188aff2b5` | trivial |
-| `elements/fex/patches/unixlib-android.patch` | `fex/fex.bst` | — | not upstreamable (Bionic has no librt/`shm_open`) | — | low |
-| `elements/mesa/patches-wgl/detect-arch-mingw-arm64ec.patch` | `mesa/wgl.bst` | mesa/mesa | upstreamable in principle, niche value | — | low |
-| `elements/mesa/patches-wgl/wgl-prefer-rgba8-for-android-swapchain.patch` | `mesa/wgl.bst` | — | Android-specific heuristic, keep local | — | low |
-| `elements/mesa/patches-lvp/*.patch` | `mesa/lavapipe.bst` (cloud CI only, never in `runtime.bst`) | mesa/mesa | upstreamable, low priority (cloud-CI convenience) | — | low |
-| `elements/tools/patches-fossilize/00*.patch` | `tools/fossilize.bst` | — | Android/Bionic-specific (`memfd` vs `shm_open`, no `libandroid.so`, Turnip-HAL dlopen), keep local | — | low |
+| `patches/common/dxvk/dxvk-keyed-mutex-kmt-fallback.patch` | `.#dxvk` | doitsujin/dxvk (`#5967` rejected WONTFIX for non-exportable fences) | carry-local (Turnip KGSL lacks `OPAQUE_FD` timeline semaphore export; covered by `tools/keyedmutex/keyedmutex64.exe` + Y700 UE5 PUKEY) | Turnip KGSL supports `OPAQUE_FD` timeline semaphore export/import | low–medium (`dxvk_image.cpp`, `dxvk_fence.cpp`, `d3d11_{device,resource,texture}.cpp`) |
+| `patches/android/fex/maximum-processors-off-by-one.patch` | `.#android-fex` | FEX-Emu/FEX | **merged upstream** (`0188aff2b5`, 2026-12-10, `#6228`) | drop on next FEX bump past `0188aff2b5` | trivial |
+| `patches/android/fex/unixlib-android.patch` | `.#android-fex` | — | not upstreamable (Bionic has no librt/`shm_open`) | — | low |
+| `patches/android/mesa-wgl/detect-arch-mingw-arm64ec.patch` | `.#android-mesa-wgl` | mesa/mesa | upstreamable in principle, niche value | — | low |
+| `patches/android/mesa-wgl/wgl-prefer-rgba8-for-android-swapchain.patch` | `.#android-mesa-wgl` | — | Android-specific heuristic, keep local | — | low |
+| `patches/android/mesa-lavapipe/*.patch` | `.#android-lavapipe` (cloud CI only, never in `.#android-runtime`) | mesa/mesa | upstreamable, low priority (cloud-CI convenience) | — | low |
+| `patches/android/fossilize/00*.patch` | `.#android-fossilize` | — | Android/Bionic-specific (`memfd` vs `shm_open`, no `libandroid.so`, Turnip-HAL dlopen), keep local | — | low |
 
 ---
 
@@ -115,7 +115,7 @@ non-`__x86_64__` arch (verified 2026-12-05).
 ## 2. Mesa Turnip/KGSL: UBWC flag missed on modern QTI gralloc
 
 **Target:** MR against `mesa/mesa` (`src/util/u_gralloc/`).
-**Our patch:** `elements/mesa/patches/gralloc-fallback-qcom-ubwc-without-gmsm.patch`.
+**Our patch:** `patches/android/mesa-turnip/gralloc-fallback-qcom-ubwc-without-gmsm.patch`.
 **Upstream still broken:** `main` still only reads the flag when the `gmsm`
 magic is present (verified 2026-12-05).
 
@@ -172,7 +172,7 @@ magic is present (verified 2026-12-05).
 ## 3. Mesa Turnip/KGSL: preserve `TP_UBWC_FLAG_HINT` set by host driver
 
 **Target:** MR against `mesa/mesa` (`src/freedreno/vulkan/`).
-**Our patch:** `elements/mesa/patches/turnip-kgsl-preserve-tp-ubwc-flag-hint.patch`.
+**Our patch:** `patches/android/mesa-turnip/turnip-kgsl-preserve-tp-ubwc-flag-hint.patch`.
 **Upstream still broken:** `main` still overwrites bit 18 from
 `enable_tp_ubwc_flag_hint` (`a7xx_gen2` = `False`) on every cmdbuf
 (verified 2026-12-05).
@@ -229,7 +229,7 @@ magic is present (verified 2026-12-05).
 ## 4. FEX: `SuspendAllThreads()` AB-BA deadlock at process exit
 
 **Target:** PR against `FEX-Emu/FEX`.
-**Our patch:** `elements/fex/patches/suspend-all-threads-unlock.patch`
+**Our patch:** `patches/android/fex/suspend-all-threads-unlock.patch`
 (amphora-engine `b19a346` + `1013067`).
 **Upstream still broken:** `main` still holds `ThreadCreationMutex` across
 `RtlWow64SuspendThread`/`NtGetContextThread` in both

@@ -1,5 +1,7 @@
 # 从 imagefs 搬什么
 
+> **历史归档**：本文记录 2026-11 从 imagefs 分仓、BuildStream 时代的搬迁过程，文中 `elements/*.bst`、`buildstream-sdk` 等路径已不存在。当前构建为纯 Nix Flake（见 [`../README_ZH.md`](../README_ZH.md)、`pins.json`）；BuildStream 最后一版树见 tag [`archive/buildstream-last-m3.35`](https://github.com/amphora-build/amphora-engine/tree/archive/buildstream-last-m3.35)。
+
 > 2026-11-08 从 `amphora-dev/imagefs`（分支 `wip/engine-wine`）分出本仓库。imagefs 冻结，不再开发，旧 App 的发布链原样留着（D11：不保兼容，也不去动它）。
 
 旧产品跑的是 Box64 里的 x86_64 Wine，imagefs 给它配 aarch64 rootfs（API 26），DXVK / vkd3d / Box64 / wrapper 各自打 WCP 发布。新引擎的 Wine unix 侧本身就是 aarch64 Bionic，所以：

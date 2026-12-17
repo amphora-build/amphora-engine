@@ -7,75 +7,56 @@
 > [!NOTE]
 > 后续持续开发均在 [`amphora-build`](https://github.com/amphora-build) 组织下进行。原 [`amphora-dev`](https://github.com/amphora-dev) 组织仅作为 **Kiroween 2026** 参赛提交快照保留，已封锁只读供评审查看。
 
-[Amphora](https://github.com/amphora-build/amphora) 设备端运行时的可复现 **BuildStream 2.8** 构建仓库：从源码交叉编译 Valve **Proton 11**（`aarch64` Bionic + `arm64ec`/`i386` PE）、**FEX-Emu**、**DXVK 3.1.1**、**vkd3d-proton**、**Mesa Turnip 26.3.1**（+ WGL/Zink OpenGL）、**Fossilize**（无 Loader Vulkan 层 + Turnip HAL 离线重放器）、**GStreamer 1.26.1 / FFmpeg 7.1.1**、**GnuTLS 3.8.11** 与静态 CJK 字体，打成确定性 **`82.3 MiB` `.tar.xz`** 归档（解包 `575.7 MiB`，1,801 文件）。
+[Amphora](https://github.com/amphora-build/amphora) 自包含 Windows 游戏运行时的纯 **Nix Flake** 构建工厂：
 
-- 设计决策与真机证据：[`amphora-build/amphora`](https://github.com/amphora-build/amphora)（`docs/research/12-REWRITE-DESIGN.md`、`docs/TRACKING.md`）
-- 共享工具链基座：[`amphora-build/buildstream-sdk`](https://github.com/amphora-build/buildstream-sdk)
-- 迁移说明：[`docs/FROM-IMAGEFS.md`](docs/FROM-IMAGEFS.md) · 缓存方案：[`docs/CACHE.md`](docs/CACHE.md)
+- **Android ARM64（Bionic，API 30）**：Valve Proton 11 Wine（`aarch64` Bionic + `arm64ec`/`i386` PE，源码在 [`amphora-build/proton-wine`](https://github.com/amphora-build/proton-wine)）、FEX-Emu、DXVK、vkd3d-proton、Mesa Turnip + Vulkan Wrapper（非 Adreno）、Mesa WGL/Zink OpenGL、Fossilize、GStreamer/FFmpeg、GnuTLS 与静态 CJK 字体，打成一个确定性 `.tar.xz`。
+- **Apple Silicon macOS（26/27+）**：上游 Wine 12、FEX、KosmicKrisp、DXMT、Mullion、Fossilize，以及冻结维护的 `amphora-mac` 验证 CLI。
 
----
-
-## 产物（`runtime.bst` → `/artifacts/`）
-
-- `amphora-wine-<version>-<commit12>-fex-<FEX commit7>-gfx-<graphics8>.tar.xz`：确定性 XZ 归档（`-6 --block-size=24MiB`，8 MiB 字典，由 `:sdk` 纯 Java `org.tukaani:xz` 解包），内含 `amphora-runtime.json`。`<graphics8>` 哈希 DXVK、vkd3d-proton、Mesa 版本与补丁，内容变动即自动变更 Release 名称。
-- 同名 `.sha256` 与 `runtime.env`（名称、sha256、归档/解包字节数与文件数，供 CI 与 `recipe.json` 消费）。
-
-### 目标与构建铁律
-- **目标架构**：`aarch64` Android Bionic **API 30**（仅在 `project.conf` 写一次），**16 KB ELF 与 ARM64/ARM64EC PE 对齐**，PE `--strip-all` + Mesa/D3D `--gc-sections`。
-- **完整性门禁**：构建期强制校验零字节文件、`MZ` PE 头与 **H6 平台库碰撞检查**（对照 `scripts/android-system-libs.txt` 的 1,068 个 Android 16 系统库，确保零 `libandroid.so` 污染）。
-- **图形栈**：
-  - **DXVK (`9e57fa0`) / vkd3d-proton (`30b0eb9`)**：跟 Proton tag 子模块走（64 位按上游 `llvm-mingw` 编为 ARM64EC）。
-  - **Turnip (`26.3.1`)**：仅 KGSL 后端的 `lib/libvulkan_freedreno.so`，由 `wineandroid.drv` 直接 `dlopen`（`WINE_ANDROID_VULKAN_HAL`），附高通 snapalloc UBWC 与 Adreno 7xx `CP_REG_RMW` 保留 `TP_UBWC_FLAG_HINT` 补丁（`elements/mesa/patches/`）。
-  - **Fossilize (`556da9ff`)**：由 `wineandroid.drv` 免 Loader 串联的 `libVkLayer_fossilize.so` 与直连 Turnip HAL 的 `memfd_create` 多进程 `fossilize-replay`（`elements/tools/fossilize.bst`）。
-  - **Lavapipe (`mesa/lavapipe.bst`)**：由 `.github/workflows/lavapipe.yml` 独立构建，仅用于云端 `device-smoke` CI，**不进 `runtime.bst`**（D4）。
+设计决策与真机证据见 [`amphora-build/amphora`](https://github.com/amphora-build/amphora)（`docs/research/12-REWRITE-DESIGN.md`、`docs/TRACKING.md`）。BuildStream 时代最后一版归档在 tag [`archive/buildstream-last-m3.35`](https://github.com/amphora-build/amphora-engine/tree/archive/buildstream-last-m3.35)。
 
 ---
 
-## 元素树
+## 目录
 
-```text
-runtime.bst                     strip、16 KB 校验、H6 系统库门禁、manifest 与 .tar.xz（scripts/runtime.sh）
-├── wine/wine.bst               Proton 11 + wineandroid（UBWC、`present_wait{,2}`、Fossilize 层、3D 帧时间戳）+ Android fsync + wineaaudio + winebus + dnsapi
-│   ├── libs/freetype.bst       目标 FreeType（+ 宿主 wine/host-freetype 供 sfnt2fon）
-│   ├── libs/gnutls.bst         GnuTLS 3.8.11（nettle + gmp；供 bcrypt / secur32 TLS）
-│   ├── libs/media.bst          GLib 2.82.4 + LGPL FFmpeg 7.1.1（NEON dav1d）+ GStreamer 1.26.1
-│   └── tools/ccache.bst        存在 BuildStream CAS 里的单次编译缓存
-├── fex/fex.bst                 libarm64ecfex.dll + libwow64fex.dll + Bionic 补丁（727948a）
-├── dxvk/dxvk.bst               DXVK 3.1.1（scripts/d3d.sh，复用 tools/glslang.bst）
-├── vkd3d-proton/vkd3d-proton.bst  vkd3d-proton D3D12（scripts/d3d.sh）
-├── mesa/turnip.bst             Mesa 26.3.1 Turnip KGSL HAL（mesa/glslang.bst 16.5.0）
-├── mesa/wgl.bst                Mesa WGL / Zink 桌面 OpenGL（opengl32.dll + libgallium_wgl.dll）
-├── tools/fossilize.bst         Valve Fossilize 556da9ff（libVkLayer_fossilize.so + Turnip HAL fossilize-replay）
-├── fonts/{liberation,noto-cjk}.bst  Liberation + 雅黑度量静态 Noto Sans CJK 2.004 TTC
-└── sdk/toolchain.bst           宿主 SDK + NDK r29 + llvm-mingw（junction: buildstream-sdk.bst）
-```
+| 路径 | 用途 |
+|---|---|
+| `pins.json` | 所有上游版本、rev 与哈希的**单一真相来源**（工具链、Wine、FEX、Mesa、DXVK、vkd3d-proton、各依赖库、R2 缓存公钥），由 `ci/nix/check-pins.py` 校验 |
+| `flake.nix`、`nix/` | 派生：`nix/android/`（组件、Bionic 依赖库）、`nix/macos/`、`nix/common/`（DXVK、vkd3d-proton、字体）、`nix/toolchains/`（NDK r29、llvm-mingw）、`nix/lib/`（ccache、路径工具） |
+| `patches/{android,common,macos}/` | 按组件隔离的语义补丁（见 [`docs/UPSTREAM.md`](docs/UPSTREAM.md)） |
+| `scripts/` | 在 Nix 沙箱内运行的构建脚本（`runtime.sh` 负责 Android 归档打包、门禁与命名） |
+| `ci/nix/` | 宿主/CI 工具：runner 路由、R2 推送与裁剪、`diff-runtime.py` 结构等价门禁 |
+| `ci/open-recipe-pr.py` | Release 发布后把 `recipe.json` 更新直推 `amphora-build/amphora` `main` |
 
-> **CI 分流（`.github/workflows/build.yml`）**：PR 与轻改动跑 `ubuntu-24.04`；`main` 重型组件变更自动拉起 22 核 GCP runner `amphora-builder`（优先 Spot，缺货自动切按需，约 7 分 40 秒编完，空闲 15 分钟自动关机）。**正式设备 runtime 仅由 CI 发布。**
+主要 flake 输出：`x86_64-linux` 上的 `.#android-runtime`（及 `android-wine`、`android-fex`、`android-turnip`、`android-wrapper`、`android-mesa-wgl`、`android-fossilize`、`android-lavapipe`）；`aarch64-darwin` 上的 `.#macos-runtime` 与 `.#amphora-mac`。
 
----
+## 产物与不变量
 
-## x86_64 Linux 远端构建（`amphora-builder`）
+- Android Release：`amphora-wine-<ver>-<wine12>-fex-<fex7>-gfx-<gfx8>.tar.xz` + `.sha256` + `runtime.env`（供 `amphora` 的 `recipe.json` 使用）。`<gfx8>` 覆盖图形组件版本、补丁与暂存目录内容，任何改动都会换 Release 名。
+- 所有 Android ELF 16 KB 页对齐、按 H6 与 Android 系统库隔离（零 `libandroid.so`）、零 `/nix/store` RPATH；64 位 DXVK / vkd3d-proton 为 ARM64EC，`ExtraRFETable` 展开表全覆盖。
+- `android-lavapipe` 由 `lavapipe.yml` 独立构建，只给云端 `device-smoke` CI 用，不进 `android-runtime`（Adreno 用 Turnip，非 Adreno 用 Vulkan Wrapper，自动路由）。
 
-需要 x86_64 Linux（统一在远端 GCP `amphora-builder` 构建，禁止在 Mac 本机编译）：
+## CI
+
+- **Android（`build.yml`）**：`plan` 阶段对 Cloudflare R2 签名二进制缓存跑 `nix build .#android-runtime --dry-run`。全命中或仅轻量打包留在免费 `ubuntu-24.04`；重型组件真正未命中时自动路由到 **Blacksmith 8 vCPU**（可用提交信息 `[blacksmith]` 或 `workflow_dispatch` 的 `runner=` 指定）。外部 Fork PR 跳过 `plan`，强制走免费 runner。Release 与 `recipe.json` 推送只在 `main` 上执行。
+- **macOS（`macos.yml`）**：独立工作流，跑在免费 `xcode-27` runner 上，锁定 `pins.json` 的 `macos.deploymentTarget` / `macos.xcodeSdkBuild`。
+- **缓存**：R2 Nix 二进制缓存 + ccache，本机与 CI 共用（见 [`docs/CACHE.md`](docs/CACHE.md)）。
+
+正式 Android runtime **只由 CI 构建**，不要在本机 Mac / 虚拟机上编译。
+
+## 改组件
+
+1. Wine 改动推到 `amphora-build/proton-wine`（`amphora/exp-11.0-20261123b`）；其他组件改 `patches/`。
+2. 更新 `pins.json` 里对应的 `rev` / `hash`。
+3. 开同仓 PR 或推 `main`：CI 构建、发布 Release 并自动更新 `recipe.json`。
+
+## 检查（同 `lint.yml`）
 
 ```bash
-sudo apt-get install bubblewrap fuse3 git lzip patch python3-venv xz-utils
-bash ci/setup/install-buildstream.sh
-
-./bst build runtime.bst
-./bst artifact checkout runtime.bst --directory out/runtime
+find ci/nix scripts dev -name '*.sh' -print0 | xargs -0 -n1 bash -n
+find ci/nix scripts dev -name '*.sh' -exec shellcheck -S warning -f gcc {} +
+find ci scripts -name '*.py' -print0 | xargs -0 python3 -m py_compile
+python3 ci/nix/check-pins.py .
+python3 -m unittest discover -s ci -p 'test_*.py' -v
+python3 -m unittest discover -s ci/nix -p 'test_*.py' -v
+nix flake check --no-build
 ```
-
-在远端 Linux 构建机上做 Wine 增量调试可用 `dev/wine.sh`（复用 CAS 里的 ccache）：
-
-```bash
-dev/wine.sh mark
-dev/wine.sh build
-dev/wine.sh changed
-dev/push.sh --tree <目录>   # 把远端产物解包目录换进设备已装 runtime（含全零与 MZ 头检查）
-```
-
-## 约定与检查
-
-- 元素内联 `*-commands` 跑在 POSIX `dash` 下；长逻辑放 `scripts/*.sh`（沙箱）或 `ci/`（宿主）。
-- 推送前执行：`python3 ci/lint/check-bst-inline-sh.py && python3 ci/lint/check-pins.py`。

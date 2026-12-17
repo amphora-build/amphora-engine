@@ -7,81 +7,56 @@
 > [!NOTE]
 > Ongoing development lives under [`amphora-build`](https://github.com/amphora-build). The [`amphora-dev`](https://github.com/amphora-dev) organization is a frozen submission snapshot reserved for the **Kiroween 2026** hackathon.
 
-Hermetic **BuildStream 2.8** build system for [Amphora](https://github.com/amphora-build/amphora)'s Android device runtime — cross-compiling Valve **Proton 11** (`aarch64` Bionic + `arm64ec`/`i386` PE), **FEX-Emu**, **DXVK 3.1.1**, **vkd3d-proton**, **Mesa Turnip 26.3.1** (+ WGL/Zink OpenGL), **Fossilize** (loaderless Vulkan layer + Turnip HAL replayer), **GStreamer 1.26.1 / FFmpeg 7.1.1**, **GnuTLS 3.8.11**, and static CJK fonts into a single deterministic **82.3 MiB `.tar.xz`** archive (`575.7 MiB` unpacked, 1,801 files).
+Pure **Nix Flake** build factory for [Amphora](https://github.com/amphora-build/amphora)'s self-contained Windows-game runtimes:
 
-- Design decisions & hardware evidence: [`amphora-build/amphora`](https://github.com/amphora-build/amphora) (`docs/research/12-REWRITE-DESIGN.md`, `docs/TRACKING.md`)
-- Shared immutable toolchain junction: [`amphora-build/buildstream-sdk`](https://github.com/amphora-build/buildstream-sdk)
-- Legacy migration notes (read-only): [`docs/FROM-IMAGEFS.md`](docs/FROM-IMAGEFS.md) · Cache design: [`docs/CACHE.md`](docs/CACHE.md)
+- **Android ARM64 (Bionic, API 30)**: Valve Proton 11 Wine (`aarch64` Bionic + `arm64ec`/`i386` PE, source in [`amphora-build/proton-wine`](https://github.com/amphora-build/proton-wine)), FEX-Emu, DXVK, vkd3d-proton, Mesa Turnip + Vulkan Wrapper (non-Adreno), Mesa WGL/Zink OpenGL, Fossilize, GStreamer/FFmpeg, GnuTLS and static CJK fonts, packed into one deterministic `.tar.xz`.
+- **Apple Silicon macOS (26/27+)**: upstream Wine 12, FEX, KosmicKrisp, DXMT, Mullion, Fossilize, plus the frozen `amphora-mac` validation CLI.
+
+Design decisions and device evidence live in [`amphora-build/amphora`](https://github.com/amphora-build/amphora) (`docs/research/12-REWRITE-DESIGN.md`, `docs/TRACKING.md`). The last BuildStream-era tree is archived at tag [`archive/buildstream-last-m3.35`](https://github.com/amphora-build/amphora-engine/tree/archive/buildstream-last-m3.35).
 
 ---
 
-## Output Artifacts (`runtime.bst` → `/artifacts/`)
+## Layout
 
-| Artifact | Purpose |
+| Path | Purpose |
 |---|---|
-| `amphora-wine-<ver>-<wine12>-fex-<fex7>-gfx-<gfx8>.tar.xz` | Deterministic XZ archive (`-6 --block-size=24MiB`, 8 MiB dict, ART-safe for pure-Java `org.tukaani:xz`) containing the runtime tree + `amphora-runtime.json`. `<gfx8>` hashes DXVK, vkd3d-proton, Mesa versions & patches so any change bumps the Release name. |
-| `*.tar.xz.sha256` & `runtime.env` | SHA-256 digest, exact archive/unpacked byte counts, and file count consumed by CI and `amphora`'s `recipe.json`. |
+| `pins.json` | **Single source of truth** for every upstream version, rev and hash (toolchains, Wine, FEX, Mesa, DXVK, vkd3d-proton, libraries, R2 cache key). Validated by `ci/nix/check-pins.py`. |
+| `flake.nix`, `nix/` | Derivations: `nix/android/` (components, Bionic libs), `nix/macos/`, `nix/common/` (DXVK, vkd3d-proton, fonts), `nix/toolchains/` (NDK r29, llvm-mingw), `nix/lib/` (ccache, path helpers). |
+| `patches/{android,common,macos}/` | Isolated semantic patches per component (see [`docs/UPSTREAM.md`](docs/UPSTREAM.md)). |
+| `scripts/` | Build scripts run inside the Nix sandbox (`runtime.sh` packs, gates and names the Android archive). |
+| `ci/nix/` | Host/CI tooling: runner planning, R2 push/prune, `diff-runtime.py` structural equivalence gate. |
+| `ci/open-recipe-pr.py` | Pushes the `recipe.json` bump to `amphora-build/amphora` `main` after a Release. |
 
-### Target & Build Invariants
-- **ABI**: Android `aarch64` Bionic **API 30** (pinned once in `project.conf`), **16 KB ELF & ARM64/ARM64EC PE alignment**, PE `--strip-all` + Mesa/D3D `--gc-sections`.
-- **Integrity Gates**: Every build checks zero-byte files, valid `MZ` PE headers, and **H6 SONAME isolation** against `scripts/android-system-libs.txt` (1,068 Android 16 system libraries — zero `libandroid.so` leakage).
-- **Graphics Stack**:
-  - **DXVK (`9e57fa0`) & vkd3d-proton (`30b0eb9`)**: Pinned to the Proton tag submodules (`lib/wine/{dxvk,vkd3d-proton}/{aarch64,i386}-windows`; 64-bit built as ARM64EC via upstream `llvm-mingw`).
-  - **Mesa Turnip (`26.3.1`)**: KGSL-only Android Vulkan HAL (`lib/libvulkan_freedreno.so`) loaded directly via `WINE_ANDROID_VULKAN_HAL`, patched for QTI snapalloc UBWC and Adreno 7xx `CP_REG_RMW` `TP_UBWC_FLAG_HINT` preservation (`elements/mesa/patches/`).
-  - **Fossilize (`556da9ff`)**: Loaderless `libVkLayer_fossilize.so` chained in `wineandroid.drv` + `memfd_create` multi-process `fossilize-replay` targeting Turnip HAL directly (`elements/tools/fossilize.bst`).
-  - **Mesa Lavapipe (`mesa/lavapipe.bst`)**: Built independently by `.github/workflows/lavapipe.yml` solely for cloud Arm `device-smoke` CI (**never bundled** in `runtime.bst`, D4).
+Main flake outputs: `.#android-runtime` (plus `android-wine`, `android-fex`, `android-turnip`, `android-wrapper`, `android-mesa-wgl`, `android-fossilize`, `android-lavapipe`) on `x86_64-linux`; `.#macos-runtime` and `.#amphora-mac` on `aarch64-darwin`.
 
----
+## Artifacts & invariants
 
-## Element Graph
+- Android Release: `amphora-wine-<ver>-<wine12>-fex-<fex7>-gfx-<gfx8>.tar.xz` + `.sha256` + `runtime.env` (consumed by `amphora`'s `recipe.json`). `<gfx8>` hashes graphics component versions, patches and the staged tree, so any change bumps the Release name.
+- Every Android ELF is 16 KB page-aligned, H6 SONAME-isolated from Android system libraries (zero `libandroid.so`), and carries zero `/nix/store` RPATH; 64-bit DXVK / vkd3d-proton are ARM64EC with full `ExtraRFETable` unwind coverage.
+- `android-lavapipe` is built by `lavapipe.yml` for cloud `device-smoke` CI only and never enters `android-runtime` (Adreno uses Turnip, non-Adreno uses the Vulkan Wrapper, routed automatically).
 
-```text
-runtime.bst                     Strip, 16 KB check, H6 sys-lib gate, manifest, .tar.xz (scripts/runtime.sh)
-├── wine/wine.bst               Proton 11 + wineandroid (UBWC, present_wait{,2}, Fossilize layer, 3D present timestamps) + Android fsync + wineaaudio + winebus + dnsapi
-│   ├── libs/freetype.bst       Target FreeType (+ wine/host-freetype for sfnt2fon)
-│   ├── libs/gnutls.bst         GnuTLS 3.8.11 (nettle + gmp) for bcrypt / secur32 TLS
-│   ├── libs/media.bst          GLib 2.82.4 + LGPL FFmpeg 7.1.1 (NEON dav1d) + GStreamer 1.26.1
-│   └── tools/ccache.bst        Per-element ccache snapshot stored inside BuildStream CAS
-├── fex/fex.bst                 libarm64ecfex.dll + libwow64fex.dll + Bionic patches (727948a)
-├── dxvk/dxvk.bst               DXVK 3.1.1 (scripts/d3d.sh, shared tools/glslang.bst)
-├── vkd3d-proton/vkd3d-proton.bst  vkd3d-proton D3D12 (scripts/d3d.sh)
-├── mesa/turnip.bst             Mesa 26.3.1 Turnip KGSL HAL (mesa/glslang.bst 16.5.0)
-├── mesa/wgl.bst                Mesa WGL / Zink OpenGL (opengl32.dll + libgallium_wgl.dll)
-├── tools/fossilize.bst         Valve Fossilize 556da9ff (libVkLayer_fossilize.so + Turnip HAL fossilize-replay)
-├── fonts/{liberation,noto-cjk}.bst  Liberation + YaHei-metric static Noto Sans CJK 2.004 TTC
-└── sdk/toolchain.bst           Host SDK + Android NDK r29 + llvm-mingw (junction: buildstream-sdk.bst)
-```
+## CI
 
-> **CI & Official Releases (`.github/workflows/build.yml`)**: PRs and light changes run on `ubuntu-24.04`; heavy `main` builds auto-spin a 22-core GCP runner (`amphora-builder`, Spot with automatic on-demand fallback, ~7m40s build, 15m idle shutdown). **Official device runtimes are published exclusively by CI.**
+- **Android (`build.yml`)**: a `plan` job runs `nix build .#android-runtime --dry-run` against the Cloudflare R2 signed binary cache. Full hits or light packaging stay on free `ubuntu-24.04`; real misses of heavy components route to **Blacksmith 8 vCPU** (override with `[blacksmith]` or `workflow_dispatch` `runner=`). External fork PRs skip `plan` and always use the free runner. Releases and the `recipe.json` push run only on `main`.
+- **macOS (`macos.yml`)**: independent workflow on the free `xcode-27` runner, pinned to `pins.json` `macos.deploymentTarget` / `macos.xcodeSdkBuild`.
+- **Cache**: R2 Nix binary cache + ccache shared by CI and local machines (see [`docs/CACHE.md`](docs/CACHE.md)).
 
----
+Official Android runtimes are built **only** by CI; do not compile them on a local Mac or VM.
 
-## Build on x86_64 Linux (`amphora-builder`)
+## Changing a component
 
-Requires x86_64 Linux (run on remote GCP `amphora-builder`; do not compile locally on macOS):
+1. For Wine, push to `amphora-build/proton-wine` (`amphora/exp-11.0-20261123b`); for others, edit `patches/`.
+2. Update `rev`/`hash` in `pins.json`.
+3. Open a same-repo PR or push to `main`; CI builds, publishes the Release and bumps `recipe.json`.
+
+## Lint (same as `lint.yml`)
 
 ```bash
-sudo apt-get install bubblewrap fuse3 git lzip patch python3-venv xz-utils
-bash ci/setup/install-buildstream.sh
-
-./bst build runtime.bst
-./bst artifact checkout runtime.bst --directory out/runtime
+find ci/nix scripts dev -name '*.sh' -print0 | xargs -0 -n1 bash -n
+find ci/nix scripts dev -name '*.sh' -exec shellcheck -S warning -f gcc {} +
+find ci scripts -name '*.py' -print0 | xargs -0 python3 -m py_compile
+python3 ci/nix/check-pins.py .
+python3 -m unittest discover -s ci -p 'test_*.py' -v
+python3 -m unittest discover -s ci/nix -p 'test_*.py' -v
+nix flake check --no-build
 ```
-
-For fast incremental Wine iteration on `amphora-builder` (Linux host) without BuildStream workspaces:
-
-```bash
-dev/wine.sh mark      # record timestamp
-dev/wine.sh build     # incremental build reusing CAS ccache (defaults to ../wine-arm64ec)
-dev/wine.sh changed   # list modified outputs
-dev/push.sh --tree <dir>   # push remote-built artifacts onto connected Android device (checks non-zero & MZ)
-```
-
-## Lint & Conventions
-
-- Inline `*-commands` run under POSIX `dash`; non-trivial logic belongs in `scripts/*.sh` (sandbox) or `ci/` (host).
-- Run the exact CI lint gate before pushing:
-  ```bash
-  python3 ci/lint/check-bst-inline-sh.py
-  python3 ci/lint/check-pins.py
-  ```
