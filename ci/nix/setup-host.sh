@@ -17,7 +17,12 @@ fi
 
 if [ "$OS" = "Darwin" ]; then
   NIX_GRP="$(dscl . -list /Groups | grep -E '^_?nixbld$' | head -n 1 || echo staff)"
-  EXTRA_PATHS="/var/cache/ccache /Applications/Xcode.app /Library/Developer /System/Library/Frameworks /usr/bin/xcrun /usr/bin/codesign"
+  ACTIVE_DEV="$(/usr/bin/xcode-select -p 2>/dev/null || echo /Applications/Xcode.app/Contents/Developer)"
+  ACTIVE_XCODE="${ACTIVE_DEV%/Contents/Developer}"
+  EXTRA_PATHS="/var/cache/ccache /Applications/Xcode.app /Library/Developer /System/Library/Frameworks /usr/bin/xcrun /usr/bin/codesign /usr/bin/xcode-select"
+  if [ "$ACTIVE_XCODE" != "/Applications/Xcode.app" ] && [ -d "$ACTIVE_XCODE" ]; then
+    EXTRA_PATHS="${EXTRA_PATHS} ${ACTIVE_XCODE}"
+  fi
   SANDBOX_MODE="relaxed"
 else
   NIX_GRP="$(getent group nixbld >/dev/null 2>&1 && echo nixbld || id -gn)"

@@ -217,14 +217,17 @@ jobs:
             rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
           fi
 
-      - name: Push latest Android closure to R2 & prune stale entries
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      - name: Push Android closure to R2 (prune on main only)
+        if: >-
+          github.event_name != 'schedule' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           NIX_CACHE_SIGNING_KEY: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+          IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
         run: |
           set -euo pipefail
           if [ -z "${NIX_CACHE_SIGNING_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
@@ -244,10 +247,14 @@ jobs:
               .#android-wrapper .#android-mesa-wgl .#android-fossilize \
               .#android-sysroot .#dxvk .#vkd3d-proton .#fonts
           )
+          PUSH_ARGS=()
+          if [ "$IS_MAIN" != "true" ]; then
+            PUSH_ARGS+=(--no-prune)
+          fi
           if command -v aws >/dev/null 2>&1; then
-            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh android-arm64 "${CACHE_PATHS[@]}"
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" android-arm64 "${CACHE_PATHS[@]}"
           else
-            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" nix shell nixpkgs#awscli2 -c bash ci/nix/push-cache.sh android-arm64 "${CACHE_PATHS[@]}"
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" nix shell nixpkgs#awscli2 -c bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" android-arm64 "${CACHE_PATHS[@]}"
           fi
 
       - uses: actions/upload-artifact@v7
@@ -309,29 +316,29 @@ jobs:
   macos-arm64:
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      (inputs.target == '' || inputs.target == 'macos-arm64' || inputs.target == 'all')
+      (inputs.target == 'macos-arm64' || inputs.target == 'all' || github.ref != 'refs/heads/main')
     runs-on: ${{ inputs.macos_runner || 'xcode-27' }}
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v7
 
-      - name: Preflight Xcode / macOS SDK version & disk space
+      - name: Select Xcode 27.2 and preflight SDK build & disk space
         run: |
           set -euo pipefail
+          if [ -d /Applications/Xcode_27.2.app/Contents/Developer ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          fi
           req_sdk="$(python3 -c 'import json; print(json.load(open("pins.json"))["macos"]["deploymentTarget"])')"
+          req_build="$(python3 -c 'import json; print(json.load(open("pins.json"))["macos"]["xcodeSdkBuild"])')"
           have_sdk="$(/usr/bin/xcrun --sdk macosx --show-sdk-version 2>/dev/null || echo 0)"
           sdk_build="$(/usr/bin/xcrun --sdk macosx --show-sdk-build-version 2>/dev/null || echo unknown)"
-          echo "Required macOS SDK >= ${req_sdk}; runner has ${have_sdk} (build=${sdk_build})"
+          echo "Active DEVELOPER_DIR=$(/usr/bin/xcode-select -p)"
+          echo "Required macOS SDK >= ${req_sdk} (build=${req_build}); runner has ${have_sdk} (build=${sdk_build})"
           df -h /
-          python3 - "$req_sdk" "$have_sdk" <<'PY'
-          import sys
-          def parse(v):
-              return tuple(int(x) for x in v.split(".") if x.isdigit())
-          req, have = parse(sys.argv[1]), parse(sys.argv[2])
-          if have < req:
-              print(f"::error::Runner macOS SDK {sys.argv[2]} is older than pins.json macos.deploymentTarget {sys.argv[1]}. Dispatch with a macOS {sys.argv[1]}+ / Xcode 27 runner.", file=sys.stderr)
-              raise SystemExit(1)
-          PY
+          if [ "$sdk_build" != "$req_build" ]; then
+            echo "::error::Runner macOS SDK build ${sdk_build} does not match pins.json macos.xcodeSdkBuild ${req_build}." >&2
+            exit 1
+          fi
 
       - name: Install & configure Determinate Nix + ccache
         run: bash ci/nix/setup-host.sh
@@ -384,6 +391,44 @@ jobs:
           if [ -f "$RUNNER_TEMP/nix-daemon-aws-creds" ]; then
             sudo rm -f /var/root/.aws/credentials
             rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
+          fi
+
+      - name: Push macOS closure to R2 (prune on main only)
+        if: >-
+          github.event_name != 'schedule' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          NIX_CACHE_SIGNING_KEY: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+          IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NIX_CACHE_SIGNING_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
+            echo "::notice::R2 cache secrets are not configured; skipping binary cache push."
+            exit 0
+          fi
+          KEY_FILE="$RUNNER_TEMP/nix-cache-key.pem"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s\n' "$NIX_CACHE_SIGNING_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          CACHE_PATHS=()
+          while IFS= read -r p; do [ -n "$p" ] && CACHE_PATHS+=("$p"); done < <(
+            nix build --no-link --print-out-paths \
+              .#macos-runtime .#macos-wine .#macos-fex .#macos-kosmickrisp \
+              .#macos-fossilize .#macos-dxmt .#macos-mullion .#amphora-mac \
+              .#dxvk .#vkd3d-proton .#fonts
+          )
+          PUSH_ARGS=()
+          if [ "$IS_MAIN" != "true" ]; then
+            PUSH_ARGS+=(--no-prune)
+          fi
+          if command -v aws >/dev/null 2>&1; then
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" macos-arm64 "${CACHE_PATHS[@]}"
+          else
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" nix shell nixpkgs#awscli2 -c bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" macos-arm64 "${CACHE_PATHS[@]}"
           fi
 
       - uses: actions/upload-artifact@v7

@@ -3,7 +3,10 @@
 # so only the latest closure per target remains in the bucket.
 #
 # Usage:
-#   ci/nix/push-cache.sh <target-name> <store-path-or-result-symlink>...
+#   ci/nix/push-cache.sh [--no-prune] <target-name> <store-path-or-result-symlink>...
+#
+#   --no-prune  Append store paths to R2 without updating roots/<target>.json or
+#               pruning stale objects (safe for trusted feature branches & PRs).
 #
 # Environment:
 #   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, R2_ENDPOINT, R2_BUCKET
@@ -11,8 +14,14 @@
 #   Or locally: auto-sources ~/.config/amphora/nix-cache/r2.env if present.
 set -euo pipefail
 
+NO_PRUNE=0
+if [ "${1:-}" = "--no-prune" ]; then
+  NO_PRUNE=1
+  shift
+fi
+
 if [ "$#" -lt 2 ]; then
-  echo "usage: $0 <target-name> <store-path>..." >&2
+  echo "usage: $0 [--no-prune] <target-name> <store-path>..." >&2
   exit 2
 fi
 
@@ -42,8 +51,13 @@ done
 
 CACHE_URI="s3://${R2_BUCKET}?endpoint=${R2_ENDPOINT}&region=auto&secret-key=${KEY_FILE}&compression=zstd"
 
-echo "==> Pushing ${#STORE_PATHS[@]} path(s) to s3://${R2_BUCKET} (target=${TARGET})"
+echo "==> Pushing ${#STORE_PATHS[@]} path(s) to s3://${R2_BUCKET} (target=${TARGET}, prune=$((1 - NO_PRUNE)))"
 nix copy --to "$CACHE_URI" "${STORE_PATHS[@]}"
+
+if [ "$NO_PRUNE" -eq 1 ]; then
+  echo "==> Skipping root update and prune (--no-prune)"
+  exit 0
+fi
 
 echo "==> Pruning stale cache objects (keeping latest closure per target)"
 python3 "$ROOT/ci/nix/prune-r2-cache.py" \

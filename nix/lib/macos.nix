@@ -12,13 +12,14 @@
 { pkgs, pins }:
 let
   deploymentTarget = pins.macos.deploymentTarget;
+  expectedSdkBuild = pins.macos.xcodeSdkBuild;
 in
 {
-  inherit deploymentTarget;
+  inherit deploymentTarget expectedSdkBuild;
 
   # Shell prelude for derivations that use Apple's Xcode SDK (Metal 4 / AppKit / CoreAudio).
   xcodeSdkPrelude = ''
-    export DEVELOPER_DIR="''${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+    export DEVELOPER_DIR="''${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p 2>/dev/null || echo /Applications/Xcode.app/Contents/Developer)}"
     export SDKROOT="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
     export XCODE_SDK_BUILD="$(/usr/bin/xcrun --sdk macosx --show-sdk-build-version 2>/dev/null || echo unknown)"
     export MACOSX_DEPLOYMENT_TARGET="${deploymentTarget}"
@@ -26,6 +27,10 @@ in
     export XCODE_CXX="$(/usr/bin/xcrun --sdk macosx --find clang++)"
     test -d "$SDKROOT" || { echo "error: Xcode macOS SDK not found at $SDKROOT" >&2; exit 1; }
     test -x "$XCODE_CC" || { echo "error: Xcode clang not found at $XCODE_CC" >&2; exit 1; }
+    if [ "$XCODE_SDK_BUILD" != "${expectedSdkBuild}" ]; then
+      echo "error: expected Xcode macOS SDK build ${expectedSdkBuild} (pins.json), got $XCODE_SDK_BUILD (DEVELOPER_DIR=$DEVELOPER_DIR)" >&2
+      exit 1
+    fi
   '';
 
   # Standard Mach-O flags for relocatable arm64 binaries/dylibs.

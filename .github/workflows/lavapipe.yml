@@ -166,14 +166,17 @@ jobs:
             rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
           fi
 
-      - name: Push Lavapipe + LLVM closure to R2
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      - name: Push Lavapipe + LLVM closure to R2 (prune on main only)
+        if: >-
+          github.event_name != 'schedule' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           NIX_CACHE_SIGNING_KEY: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+          IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
         run: |
           set -euo pipefail
           if [ -z "${NIX_CACHE_SIGNING_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
@@ -188,10 +191,14 @@ jobs:
           while IFS= read -r p; do [ -n "$p" ] && CACHE_PATHS+=("$p"); done < <(
             nix build --no-link --print-out-paths .#android-lavapipe .#android-llvm
           )
+          PUSH_ARGS=()
+          if [ "$IS_MAIN" != "true" ]; then
+            PUSH_ARGS+=(--no-prune)
+          fi
           if command -v aws >/dev/null 2>&1; then
-            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh android-lavapipe "${CACHE_PATHS[@]}"
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" android-lavapipe "${CACHE_PATHS[@]}"
           else
-            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" nix shell nixpkgs#awscli2 -c bash ci/nix/push-cache.sh android-lavapipe "${CACHE_PATHS[@]}"
+            NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" nix shell nixpkgs#awscli2 -c bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" android-lavapipe "${CACHE_PATHS[@]}"
           fi
 
       - name: Upload Lavapipe artifact
