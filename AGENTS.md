@@ -7,14 +7,14 @@ Amphora 多平台 runtime 的纯 Nix Flake 构建仓库：统一构建 Android A
 - **Android 运行时（正式构建）**：**统一由 GitHub Actions CI 构建，禁止在本机 Mac / 本地虚拟机上编译 Android 正式 runtime**。
   - `.github/workflows/build.yml` 与 `.github/workflows/lavapipe.yml` 的 `plan` 阶段会先校验信任边界（外部 Fork PR / `schedule` 强制落免费 `ubuntu-24.04`），再对受信任事件（`main` push、同仓 PR、`workflow_dispatch`）通过 `nix build <target> --dry-run`（[ci/nix/plan-runner.sh](ci/nix/plan-runner.sh)）查询 Cloudflare R2 签名二进制缓存命中情况：
     - 缓存全命中或仅轻量打包 → 留在免费 `ubuntu-24.04`；
-    - 重型组件（Wine/FEX/Turnip/Wrapper/Mesa/DXVK/vkd3d/LLVM/GStreamer 等）真正未命中缓存 → 自动路由到 **Blacksmith 16 vCPU（`blacksmith-16vcpu-ubuntu-2404`）**，并复用 R2 二进制缓存 + `/var/cache/ccache/android`；
-    - 也可在 commit 信息加 `[blacksmith]` 或手动 dispatch 指定 `runner=blacksmith-16vcpu-ubuntu-2404` / `blacksmith-32vcpu-ubuntu-2404`：
+    - 重型组件（Wine/FEX/Turnip/Wrapper/Mesa/DXVK/vkd3d/LLVM/GStreamer 等）真正未命中缓存 → 自动路由到 **Blacksmith 8 vCPU（`blacksmith-8vcpu-ubuntu-2404`）**，并复用 R2 二进制缓存 + `/var/cache/ccache/android`；
+    - 也可在 commit 信息加 `[blacksmith]` 或手动 dispatch 指定 `runner=blacksmith-8vcpu-ubuntu-2404` / `blacksmith-16vcpu-ubuntu-2404` / `blacksmith-32vcpu-ubuntu-2404`：
       ```bash
-      gh workflow run build.yml -R amphora-build/amphora-engine -f target=android-arm64
+      gh workflow run build.yml -R amphora-build/amphora-engine
       ```
 - **macOS 运行时（Apple Silicon）**：
-  - 精确锁定 `pins.json` 的 `macos.deploymentTarget`（`27.0`）与 `macos.xcodeSdkBuild`（`26B118`，对应 `Xcode_27.2.app`），本机 M4 Pro 与公开仓免费的 GitHub **`xcode-27`** runner 均按同一 SDK 构型构建并共享 R2 缓存；
-  - `macos-arm64` 默认在 `workflow_dispatch` 按需触发（`-f target=macos-arm64` 或 `all`），不阻塞 Android CI。
+  - 独立工作流 `.github/workflows/macos.yml` 仅监听 macOS 与公共路径，在 `main` push / PR / 手动触发时自动运行于公开仓免费的 GitHub **`xcode-27`** runner，与 Android 完全解耦互不阻塞；
+  - 精确锁定 `pins.json` 的 `macos.deploymentTarget`（`27.0`）与 `macos.xcodeSdkBuild`（`26B118`，对应 `Xcode_27.2.app`），本机 M4 Pro 与 `xcode-27` 共享 R2 缓存。
 - **R2 二进制缓存策略（[ci/nix/push-cache.sh](ci/nix/push-cache.sh)）**：
   - 受信任同仓分支 / PR / `workflow_dispatch` 使用 `--no-prune` 追加上传新闭包（不覆盖 `main` root、不裁剪）；
   - 仅 `refs/heads/main` 更新 `roots/<target>.json` 并按 1 h 宽限期运行 `ci/nix/prune-r2-cache.py`；外部 Fork PR 只读。

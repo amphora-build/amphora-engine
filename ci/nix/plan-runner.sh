@@ -9,7 +9,7 @@
 #                    actually miss binary cache and must be compiled from scratch.
 set -euo pipefail
 
-DEFAULT_HEAVY_RUNNER="${HEAVY_RUNNER:-blacksmith-16vcpu-ubuntu-2404}"
+DEFAULT_HEAVY_RUNNER="${HEAVY_RUNNER:-blacksmith-8vcpu-ubuntu-2404}"
 HEAVY_DRV_REGEX='-(amphora-(android-(wine|fex|turnip|wrapper|mesa-wgl|fossilize|llvm|lavapipe)|dxvk|vkd3d-proton)|android-(ffmpeg|gstreamer|gst-plugins-|gst-libav|dav1d|glib|gnutls))'
 
 emit_output() {
@@ -56,7 +56,7 @@ cmd_gate() {
       emit_output 'runs-on="ubuntu-24.04"'
       emit_output "use-heavy=false"
       ;;
-    blacksmith-16vcpu-ubuntu-2404|blacksmith-32vcpu-ubuntu-2404)
+    blacksmith-8vcpu-ubuntu-2404|blacksmith-16vcpu-ubuntu-2404|blacksmith-32vcpu-ubuntu-2404)
       echo "Runner explicitly set to $runner_input."
       emit_output "need-probe=false"
       emit_output "runs-on=\"$runner_input\""

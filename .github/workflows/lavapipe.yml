@@ -35,11 +35,12 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: Runner selection (auto routes uncached LLVM/Lavapipe builds to Blacksmith 16vCPU)
+        description: Runner selection (auto routes uncached LLVM/Lavapipe builds to Blacksmith 8vCPU)
         type: choice
         options:
           - auto
           - ubuntu-24.04
+          - blacksmith-8vcpu-ubuntu-2404
           - blacksmith-16vcpu-ubuntu-2404
           - blacksmith-32vcpu-ubuntu-2404
         default: auto
@@ -58,7 +59,7 @@ concurrency:
 
 env:
   R2_BUCKET: amphora-nix-cache
-  HEAVY_RUNNER: blacksmith-16vcpu-ubuntu-2404
+  HEAVY_RUNNER: blacksmith-8vcpu-ubuntu-2404
 
 jobs:
   plan:
