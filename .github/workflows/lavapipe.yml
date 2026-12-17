@@ -35,12 +35,13 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: Runner selection (auto uses amphora-builder when LLVM/Lavapipe misses R2 cache)
+        description: Runner selection (auto routes uncached LLVM/Lavapipe builds to Blacksmith 16vCPU)
         type: choice
         options:
           - auto
           - ubuntu-24.04
-          - amphora-builder
+          - blacksmith-16vcpu-ubuntu-2404
+          - blacksmith-32vcpu-ubuntu-2404
         default: auto
       release_tag:
         description: Optional immutable GitHub Release tag to publish Lavapipe HAL assets (e.g. lavapipe-mesa-26.3.1-v2)
@@ -57,17 +58,15 @@ concurrency:
 
 env:
   R2_BUCKET: amphora-nix-cache
-  GCP_BUILDER_PROJECT: project-3571a829-3108-4d00-8c3
-  GCP_BUILDER_ZONE: us-central1-a
-  GCP_BUILDER_INSTANCE: amphora-builder
+  HEAVY_RUNNER: blacksmith-16vcpu-ubuntu-2404
 
 jobs:
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
-      runs-on: ${{ steps.gcp.outputs.runs-on || '"ubuntu-24.04"' }}
-      use-gcp: ${{ steps.gcp.outputs.use-gcp || 'false' }}
+      runs-on: ${{ steps.probe.outputs.runs-on || steps.gate.outputs.runs-on || '"ubuntu-24.04"' }}
+      use-heavy: ${{ steps.probe.outputs.use-heavy || steps.gate.outputs.use-heavy || 'false' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -118,13 +117,6 @@ jobs:
             sudo rm -f /root/.aws/credentials
             rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
           fi
-
-      - name: Start amphora-builder when heavy build is needed
-        id: gcp
-        if: steps.gate.outputs.want-gcp == 'true' || steps.probe.outputs.want-gcp == 'true'
-        env:
-          GCP_BUILDER_SA_KEY: ${{ secrets.GCP_BUILDER_SA_KEY }}
-        run: bash ci/nix/plan-runner.sh start-gcp
 
   lavapipe:
     needs: plan

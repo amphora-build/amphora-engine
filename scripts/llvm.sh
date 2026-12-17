@@ -86,7 +86,7 @@ install_tree() {
   # target system libs (no -lrt / -lpthread on Bionic), and maps `native` to
   # `aarch64` (since the host binary thinks native == x86_64).
   cat > "$root/bin/llvm-config" <<EOF
-#!/usr/bin/env bash
+#!$(command -v bash)
 set -euo pipefail
 SELF_DIR="\$(cd "\$(dirname "\$0")" && pwd)"
 PREFIX="\$(dirname "\$SELF_DIR")"

@@ -40,7 +40,6 @@ DT_FLAGS_1 = 0x6FFFFFFB
 DF_1_NODELETE = 0x00000008
 
 CORE_ARM64EC_DLLS = (
-    "lib/wine/aarch64-windows/libarm64ecfex.dll",
     "lib/wine/dxvk/aarch64-windows/d3d8.dll",
     "lib/wine/dxvk/aarch64-windows/d3d9.dll",
     "lib/wine/dxvk/aarch64-windows/d3d10core.dll",
