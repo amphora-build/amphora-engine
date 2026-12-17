@@ -198,14 +198,6 @@ jobs:
           cat result/artifacts/runtime.env >> "$GITHUB_ENV"
           cat result/artifacts/runtime.env >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Cleanup ephemeral nix-daemon R2 credentials
-        if: always()
-        run: |
-          if [ -f "$RUNNER_TEMP/nix-daemon-aws-creds" ]; then
-            sudo rm -f /root/.aws/credentials
-            rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
-          fi
-
       - name: Push Android closure to R2 (prune on main only)
         if: >-
           github.event_name != 'schedule' &&
@@ -229,9 +221,13 @@ jobs:
           chmod 600 "$KEY_FILE"
           # Push all heavy component outputs (android-runtime has zero /nix/store
           # refs by design, so pushing only ./result would skip component cache).
+          NIX_OUT_ARGS=(build --no-link --print-out-paths)
+          if [ -n "${NIX_EXTRA_SUBSTITUTER:-}" ]; then
+            NIX_OUT_ARGS+=(--option extra-substituters "$NIX_EXTRA_SUBSTITUTER")
+          fi
           CACHE_PATHS=()
           while IFS= read -r p; do [ -n "$p" ] && CACHE_PATHS+=("$p"); done < <(
-            nix build --no-link --print-out-paths \
+            nix "${NIX_OUT_ARGS[@]}" \
               .#android-runtime .#android-wine .#android-fex .#android-turnip \
               .#android-wrapper .#android-mesa-wgl .#android-fossilize \
               .#android-sysroot .#dxvk .#vkd3d-proton .#fonts
@@ -244,6 +240,14 @@ jobs:
             NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" android-arm64 "${CACHE_PATHS[@]}"
           else
             NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" nix shell nixpkgs#awscli2 -c bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" android-arm64 "${CACHE_PATHS[@]}"
+          fi
+
+      - name: Cleanup ephemeral nix-daemon R2 credentials
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/nix-daemon-aws-creds" ]; then
+            sudo rm -f /root/.aws/credentials
+            rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
           fi
 
       - uses: actions/upload-artifact@v7

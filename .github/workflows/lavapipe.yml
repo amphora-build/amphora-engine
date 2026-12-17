@@ -159,14 +159,6 @@ jobs:
           nix "${NIX_ARGS[@]}"
           cat result/lavapipe-info.txt | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Cleanup ephemeral nix-daemon R2 credentials
-        if: always()
-        run: |
-          if [ -f "$RUNNER_TEMP/nix-daemon-aws-creds" ]; then
-            sudo rm -f /root/.aws/credentials
-            rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
-          fi
-
       - name: Push Lavapipe + LLVM closure to R2 (prune on main only)
         if: >-
           github.event_name != 'schedule' &&
@@ -188,9 +180,13 @@ jobs:
           trap 'rm -f "$KEY_FILE"' EXIT
           printf '%s\n' "$NIX_CACHE_SIGNING_KEY" > "$KEY_FILE"
           chmod 600 "$KEY_FILE"
+          NIX_OUT_ARGS=(build --no-link --print-out-paths)
+          if [ -n "${NIX_EXTRA_SUBSTITUTER:-}" ]; then
+            NIX_OUT_ARGS+=(--option extra-substituters "$NIX_EXTRA_SUBSTITUTER")
+          fi
           CACHE_PATHS=()
           while IFS= read -r p; do [ -n "$p" ] && CACHE_PATHS+=("$p"); done < <(
-            nix build --no-link --print-out-paths .#android-lavapipe .#android-llvm
+            nix "${NIX_OUT_ARGS[@]}" .#android-lavapipe .#android-llvm
           )
           PUSH_ARGS=()
           if [ "$IS_MAIN" != "true" ]; then
@@ -200,6 +196,14 @@ jobs:
             NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" android-lavapipe "${CACHE_PATHS[@]}"
           else
             NIX_CACHE_SIGNING_KEY_FILE="$KEY_FILE" nix shell nixpkgs#awscli2 -c bash ci/nix/push-cache.sh "${PUSH_ARGS[@]}" android-lavapipe "${CACHE_PATHS[@]}"
+          fi
+
+      - name: Cleanup ephemeral nix-daemon R2 credentials
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/nix-daemon-aws-creds" ]; then
+            sudo rm -f /root/.aws/credentials
+            rm -f "$RUNNER_TEMP/nix-daemon-aws-creds"
           fi
 
       - name: Upload Lavapipe artifact
