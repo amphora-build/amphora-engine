@@ -398,7 +398,7 @@ commit12="$(printf '%s' "$WINE_COMMIT" | cut -c1-12)"
 # A release is named after its archive and recipes pin it by name and hash, so
 # the name must change with anything that changes the staged content.
 stage_hash="$( ( cd "$STAGE" && find . -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 sha256sum ) | sha256sum | cut -c1-8 )"
-graphics="$(printf 'fex=%s+%s\ndxvk=%s+%s+%s\nvkd3d-proton=%s+%s+%s\nmesa=%s+%s\nwrapper=%s\nmesa-wgl=%s+%s\nfossilize=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nstage=%s\npe-strip=all\narchive=tar.xz\n' \
+graphics="$(printf 'fex=%s+%s\ndxvk=%s+%s+%s\nvkd3d-proton=%s+%s+%s\nmesa=%s+%s\nwrapper=%s\nmesa-wgl=%s+%s\nfossilize=%s+%s\nfonts=%s+%s\ncjk-fonts=%s+%s\nstage=%s\npe-strip=all\narchive=tar.xz\nmanifest=target-only\n' \
   "$FEX_COMMIT" "$FEX_PATCHES" "$DXVK_COMMIT" "$DXVK_PATCHES" "${DXVK_SCRIPT:-none}" "$VKD3D_COMMIT" "$VKD3D_PATCHES" "${VKD3D_SCRIPT:-none}" "$MESA_VERSION" "$MESA_PATCHES" "$WRAPPER_COMMIT" "$MESA_WGL_VERSION" "$MESA_WGL_SCRIPT" \
   "$FOSSILIZE_COMMIT" "$FOSSILIZE_PATCHES" \
   "$FONTS_VERSION" "$FONTS_HASH" "$CJK_FONTS_VERSION" "$CJK_FONTS_HASH" "$stage_hash" |
@@ -415,7 +415,6 @@ files="$(find "$STAGE" -type f | wc -l)"
 bytes="$(find "$STAGE" -type f -printf '%s\n' | awk '{ s += $1 } END { print s }')"
 cat > "$STAGE/amphora-runtime.json" <<JSON
 {
-  "format": 1,
   "target": "android-arm64-bionic",
   "name": "$name",
   "abi": "arm64-v8a",

@@ -75,6 +75,8 @@ env:
 
 jobs:
   macos-arm64:
+    permissions:
+      contents: write
     runs-on: ${{ inputs.macos_runner || 'xcode-27' }}
     timeout-minutes: 240
     steps:
@@ -199,3 +201,39 @@ jobs:
           path: result/artifacts/*
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish Release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event_name != 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          notes="macOS ARM64 runtime: Wine ${WINE_VERSION} (${WINE_COMMIT}), ${FEX_VERSION}, DXVK ${DXVK_VERSION}, vkd3d-proton ${VKD3D_VERSION}, DXMT ${DXMT_VERSION}, Mullion ${MULLION_VERSION}, KosmicKrisp ${MESA_VERSION}
+          Built from ${GITHUB_SHA} via Nix. sha256 ${RUNTIME_SHA256}, ${RUNTIME_FILES} files, ${RUNTIME_BYTES} bytes unpacked."
+          files=(result/artifacts/*)
+          if release_json="$(gh release view "$RUNTIME_NAME" --json isDraft 2>/dev/null)"; then
+            is_draft="$(python3 -c 'import json, sys; print("true" if json.loads(sys.argv[1]).get("isDraft") else "false")' "$release_json")"
+            if [ "$is_draft" = "true" ]; then
+              echo "Found incomplete draft release $RUNTIME_NAME; replacing assets and publishing."
+              gh release upload "$RUNTIME_NAME" --clobber "${files[@]}"
+              gh release edit "$RUNTIME_NAME" --target "$GITHUB_SHA" --title "$RUNTIME_NAME" --notes "$notes" --draft=false
+            else
+              tmp="$(mktemp -d)"
+              trap 'rm -rf "$tmp"' EXIT
+              existing_sha=""
+              if gh release download "$RUNTIME_NAME" --pattern runtime.env --dir "$tmp" >/dev/null 2>&1; then
+                existing_sha="$(sed -n 's/^RUNTIME_SHA256=//p' "$tmp/runtime.env" | head -n 1)"
+              fi
+              if [ -n "$existing_sha" ] && [ "$existing_sha" = "$RUNTIME_SHA256" ]; then
+                echo "Release $RUNTIME_NAME already published with matching sha256 ($RUNTIME_SHA256); skipping upload."
+              else
+                echo "::error::Release $RUNTIME_NAME already exists with sha256 '${existing_sha:-unknown}', refusing to overwrite with '$RUNTIME_SHA256'." >&2
+                exit 1
+              fi
+            fi
+          else
+            gh release create "$RUNTIME_NAME" --draft --target "$GITHUB_SHA" --title "$RUNTIME_NAME" \
+              --notes "$notes" "${files[@]}"
+            gh release edit "$RUNTIME_NAME" --draft=false
+          fi

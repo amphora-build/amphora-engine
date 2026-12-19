@@ -14,7 +14,7 @@ let
   wineShort = builtins.substring 0 12 pins.macos.wine.rev;
   fexShort = builtins.substring 0 7 pins.macos.fex.rev;
   mesaShort = pins.macos.mesa.short;
-  runtimeName = "amphora-macos-arm64-wine-${pins.macos.wine.tag}-${wineShort}-fex-${fexShort}-kk-${mesaShort}";
+  namePrefix = "amphora-macos-arm64-wine-${pins.macos.wine.tag}-${wineShort}-fex-${fexShort}";
 in
 pkgs.stdenvNoCC.mkDerivation {
   pname = "amphora-macos-runtime";
@@ -206,14 +206,49 @@ EOF
         sed 's/.*/"&"/' | paste -sd, - | sed 's/,/, /g'
     }
 
-    FILES="$(find "$STAGE" -type f -o -type l | wc -l | tr -d ' ')"
-    BYTES="$(python3 -c 'import os,sys; print(sum(os.lstat(os.path.join(r,f)).st_size for r,_,fs in os.walk(sys.argv[1]) for f in fs))' "$STAGE")"
+    STAGE_HASH="$(python3 -c '
+import hashlib, os, sys
+root = sys.argv[1]
+h = hashlib.sha256()
+entries = []
+for r, ds, fs in os.walk(root):
+    ds.sort()
+    for f in sorted(fs):
+        full = os.path.join(r, f)
+        rel = os.path.relpath(full, root)
+        entries.append((rel, full))
+entries.sort()
+for rel, full in entries:
+    h.update(rel.encode("utf-8") + b"\0")
+    if os.path.islink(full):
+        h.update(b"L" + os.readlink(full).encode("utf-8") + b"\0")
+    else:
+        h.update(b"F")
+        with open(full, "rb") as fp:
+            for chunk in iter(lambda: fp.read(65536), b""):
+                h.update(chunk)
+print(h.hexdigest()[:8])
+' "$STAGE")"
+    GFX_HASH="$(printf 'fex=%s\nkk=%s\ndxvk=%s\nvkd3d=%s\ndxmt=%s\nmullion=%s\nfossilize=%s\nstage=%s\narchive=ustar.xz\nmanifest=target-only\n' \
+      "${pins.macos.fex.rev}" "${pins.macos.mesa.rev}" "${pins.common.dxvk.rev}" "${pins.common.vkd3dProton.rev}" \
+      "${pins.macos.dxmt.version}" "${pins.macos.mullion.version}" "${pins.common.fossilize.rev}" "$STAGE_HASH" \
+      | sha256sum | cut -c1-8)"
+    RUNTIME_NAME="${namePrefix}-gfx-$GFX_HASH"
+
+    # Count regular payload files only (excluding symlinks and amphora-runtime.json),
+    # matching Android's runtime.sh and amphora-core's ExtractSummary.
+    FILES="$(find "$STAGE" -type f | wc -l | tr -d ' ')"
+    BYTES="$(python3 -c 'import os,sys; print(sum(os.lstat(os.path.join(r,f)).st_size for r,_,fs in os.walk(sys.argv[1]) for f in fs if not os.path.islink(os.path.join(r,f)) and os.path.isfile(os.path.join(r,f))))' "$STAGE")"
+    cat > "$PWD/runtime-meta.env" <<META
+RUNTIME_NAME=$RUNTIME_NAME
+FILES=$FILES
+BYTES=$BYTES
+META
 
     cat > "$STAGE/amphora-runtime.json" <<EOF
 {
-  "format": 2,
   "target": "macos-arm64-darwin",
-  "name": "${runtimeName}",
+  "name": "$RUNTIME_NAME",
   "abi": "arm64",
   "minOs": "${pins.macos.deploymentTarget}",
   "wine": {
@@ -273,23 +308,25 @@ EOF
   '';
 
   installPhase = ''
+    # shellcheck source=/dev/null
+    . "$PWD/runtime-meta.env"
     mkdir -p "$out/artifacts" "$out/unpacked"
     cp -a "$PWD/stage/." "$out/unpacked/"
 
-    ARCHIVE="$out/artifacts/${runtimeName}.tar.xz"
-    tar --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner \
-      -C "$PWD/stage" -cf - . | xz -T0 -6 > "$ARCHIVE"
+    ARCHIVE="$out/artifacts/$RUNTIME_NAME.tar.xz"
+    ( cd "$PWD/stage" && find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort ) > "$PWD/runtime.list"
+    tar --format=ustar --no-recursion --numeric-owner --owner=0 --group=0 \
+      --mtime='UTC 2026-01-01' -C "$PWD/stage" -T "$PWD/runtime.list" -cf - | \
+      xz -6 --threads=4 --block-size=24MiB --memlimit-compress=0 > "$ARCHIVE"
 
     SHA256="$(sha256sum "$ARCHIVE" | awk '{print $1}')"
     SIZE="$(wc -c < "$ARCHIVE" | tr -d ' ')"
-    FILES="$(find "$PWD/stage" -type f -o -type l | wc -l | tr -d ' ')"
-    BYTES="$(python3 -c 'import os,sys; print(sum(os.lstat(os.path.join(r,f)).st_size for r,_,fs in os.walk(sys.argv[1]) for f in fs))' "$PWD/stage")"
 
-    printf '%s  %s\n' "$SHA256" "${runtimeName}.tar.xz" > "$ARCHIVE.sha256"
+    printf '%s  %s\n' "$SHA256" "$RUNTIME_NAME.tar.xz" > "$ARCHIVE.sha256"
     cat > "$out/artifacts/runtime.env" <<EOF
 RUNTIME_TARGET=macos-arm64-darwin
-RUNTIME_NAME=${runtimeName}
-RUNTIME_ARCHIVE=${runtimeName}.tar.xz
+RUNTIME_NAME=$RUNTIME_NAME
+RUNTIME_ARCHIVE=$RUNTIME_NAME.tar.xz
 RUNTIME_SHA256=$SHA256
 RUNTIME_SIZE=$SIZE
 RUNTIME_FILES=$FILES

@@ -139,7 +139,7 @@ def format_commit_body(
         [
             "",
             "Follow-up: verify the CI runtime on device (RunActivity --es install 1 + smoke.sh),",
-            "update docs/TRACKING.md, and publish /v1/runtime/p1.json.",
+            "update docs/TRACKING.md, and publish /v1/runtime/android-arm64-bionic/p1.json.",
         ]
     )
     return "\n".join(lines) + "\n"

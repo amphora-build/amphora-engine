@@ -22,7 +22,6 @@ SPEC.loader.exec_module(MOD)
 class OpenRecipePrTest(unittest.TestCase):
     def _sample_recipe(self) -> dict:
         return {
-            "format": 1,
             "id": "2026.12-m3.29",
             "channelSeq": 29,
             "runtime": {

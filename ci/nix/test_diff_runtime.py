@@ -90,7 +90,7 @@ def write_runtime(root: Path, *, align: int = 0x4000, runpath: str | None = None
     )
     (root / "lib/wine/aarch64-windows/ntdll.dll").write_bytes(make_synthetic_pe(0xAA64))
     manifest = {
-        "format": 1,
+        "target": "android-arm64-bionic",
         "abi": "arm64-v8a",
         "minSdk": 30,
         "loader": "lib/wine/aarch64-unix/wine",

@@ -4,7 +4,7 @@
 Compares a baseline runtime (e.g., BuildStream release) against a candidate runtime
 (e.g., Nix build) across:
   1. File inventory (added/removed paths and regular-vs-symlink kind mismatches)
-  2. `amphora-runtime.json` semantic fields (format, abi, minSdk, loader/server, pins)
+  2. `amphora-runtime.json` semantic fields (target, abi, minSdk, loader/server, pins)
   3. ELF64 binary invariants (AArch64, 16 KB PT_LOAD p_align, DT_NEEDED parity,
      zero `libandroid.so`, zero `/nix/store` or `/usr/lib` RUNPATH/RPATH,
      `DF_1_NODELETE` preserved on `wineaaudio.so` and any baseline NODELETE ELF)
@@ -271,7 +271,7 @@ def compare_runtimes(base: TreeSummary, cand: TreeSummary) -> list[str]:
         failures.append("missing amphora-runtime.json in baseline or candidate")
     else:
         for field_path in (
-            "format",
+            "target",
             "abi",
             "minSdk",
             "loader",
