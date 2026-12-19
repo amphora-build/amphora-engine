@@ -24,7 +24,6 @@ on:
       - "scripts/check-arm64ec-unwind.py"
       - "scripts/fonts.py"
       - "scripts/cjk_fonts.py"
-      - "tools/amphora-mac/**"
       - "ci/nix/setup-host.sh"
       - "ci/nix/push-cache.sh"
       - "ci/nix/prune-r2-cache.py"
@@ -49,7 +48,6 @@ on:
       - "scripts/check-arm64ec-unwind.py"
       - "scripts/fonts.py"
       - "scripts/cjk_fonts.py"
-      - "tools/amphora-mac/**"
       - "ci/nix/setup-host.sh"
       - "ci/nix/push-cache.sh"
       - "ci/nix/prune-r2-cache.py"
@@ -145,15 +143,6 @@ jobs:
           cat result/artifacts/runtime.env >> "$GITHUB_ENV"
           cat result/artifacts/runtime.env >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build & test amphora-mac CLI
-        run: |
-          set -euo pipefail
-          NIX_ARGS=(build --no-link .#amphora-mac --print-build-logs)
-          if [ -n "${NIX_EXTRA_SUBSTITUTER:-}" ]; then
-            NIX_ARGS+=(--option extra-substituters "$NIX_EXTRA_SUBSTITUTER")
-          fi
-          nix "${NIX_ARGS[@]}"
-
       - name: Push macOS closure to R2 (prune on main only)
         if: >-
           github.event_name != 'schedule' &&
@@ -183,7 +172,7 @@ jobs:
           while IFS= read -r p; do [ -n "$p" ] && CACHE_PATHS+=("$p"); done < <(
             nix "${NIX_OUT_ARGS[@]}" \
               .#macos-runtime .#macos-wine .#macos-fex .#macos-kosmickrisp \
-              .#macos-fossilize .#macos-dxmt .#macos-mullion .#amphora-mac \
+              .#macos-fossilize .#macos-dxmt .#macos-mullion \
               .#dxvk .#vkd3d-proton .#fonts
           )
           PUSH_ARGS=()

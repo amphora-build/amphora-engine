@@ -36,4 +36,3 @@ jobs:
           nix eval --raw .#packages.x86_64-linux.android-runtime.drvPath
           nix eval --raw .#packages.x86_64-linux.android-lavapipe.drvPath
           nix eval --raw .#packages.aarch64-darwin.macos-runtime.drvPath
-          nix eval --raw .#packages.aarch64-darwin.amphora-mac.drvPath

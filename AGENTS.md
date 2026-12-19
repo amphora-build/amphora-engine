@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Amphora 多平台 runtime 的纯 Nix Flake 构建仓库：统一构建 Android ARM64EC/Bionic 运行时（Wine、FEX、DXVK、vkd3d-proton、Turnip、Vulkan Wrapper、Mesa WGL、Fossilize）与 Apple Silicon macOS 运行时（Wine 12、FEX、KosmicKrisp、DXMT、Mullion、Fossilize、`amphora-mac` CLI）。设计与进度见 `../amphora-steam`（`docs/TRACKING.md`、`docs/research/12-REWRITE-DESIGN.md`）；旧 BuildStream 最后一版归档在 tag `archive/buildstream-last-m3.35`。
+Amphora 多平台 runtime 的纯 Nix Flake 构建仓库：统一构建 Android ARM64EC/Bionic 运行时（Wine、FEX、DXVK、vkd3d-proton、Turnip、Vulkan Wrapper、Mesa WGL、Fossilize）与 Apple Silicon macOS 运行时（Wine 12、FEX、KosmicKrisp、DXMT、Mullion、Fossilize）。设计与进度见 `../amphora-steam`（`docs/TRACKING.md`、`docs/research/12-REWRITE-DESIGN.md`）；旧 BuildStream 最后一版归档在 tag `archive/buildstream-last-m3.35`。
 
 ## 在哪里跑
 
@@ -49,13 +49,12 @@ nix flake check --no-build
 nix eval --raw .#packages.x86_64-linux.android-runtime.drvPath
 nix eval --raw .#packages.x86_64-linux.android-lavapipe.drvPath
 nix eval --raw .#packages.aarch64-darwin.macos-runtime.drvPath
-nix eval --raw .#packages.aarch64-darwin.amphora-mac.drvPath
 ```
 
 ## 约定
 
 - `scripts/*.sh` 在 Nix 沙箱内运行（Linux 沙箱无 `/usr/bin/env`，脚本内生成的可执行包装脚本用 `#!$(command -v bash)` 或 `/bin/sh`）；`ci/` 只放宿主/CI 工具。
 - Android API 水位只写在 `pins.json` 的 `android.targetTriple`（API 30）；所有 Android ELF 必须 16 KB 页对齐，且最终 `android-runtime` 零 `/nix/store` RPATH 泄漏。
-- 不在 Nix Flake 外维护平行的构建配方；`tools/amphora-mac`（macOS 运行时验证 CLI）将在 amphora-core S1 迁入 `amphora-build/amphora` 仓库根的 `core/`（D20）并换成标准 crate，此后本仓只做纯运行时构建工厂；迁移前冻结，不再往里堆零依赖手搓基础库。
+- 不在 Nix Flake 外维护平行的构建配方；本仓只做纯运行时构建工厂，跨端控制面统一归属 `amphora-build/amphora` 根目录 `core/`（D20；旧零依赖原型 `tools/amphora-mac` 已移除）。
 - **纯开发期 / 无线上用户**：项目尚无外部线上用户，不为未发布版本背历史兼容包袱（如多版本 manifest/recipe 兜底、过渡格式双支持）；发现格式或协议不合理时，直接在关联仓同步收敛成一套最干净的统一定义。
 - 提交信息：`<范围>: <说明>`，范围如 `wine`、`fex`、`dxvk`、`macos`、`build`、`docs`。

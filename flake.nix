@@ -62,9 +62,6 @@
           metalBackends = import ./nix/macos/metal-backends.nix {
             inherit pkgs pins;
           };
-          amphoraMac = import ./nix/macos/cli.nix {
-            inherit pkgs root;
-          };
           runtime = import ./nix/macos/runtime.nix {
             inherit pkgs pins root wine fex kosmickrisp fossilize;
             dxvk = common.dxvk;
@@ -84,7 +81,6 @@
             macos-fossilize = fossilize;
             macos-dxmt = metalBackends.dxmt;
             macos-mullion = metalBackends.mullion;
-            amphora-mac = amphoraMac;
             macos-llvm-mingw = llvmMingw;
             fonts = common.fonts;
             dxvk = common.dxvk;

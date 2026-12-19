@@ -1,9 +1,0 @@
-[package]
-name = "amphora-mac"
-version = "0.1.0"
-edition = "2021"
-description = "Amphora native ARM64 macOS thin-prefix runner (APFS clonefile + kqueue + Fossilize + UserSnapshot)"
-
-[[bin]]
-name = "amphora-mac"
-path = "src/main.rs"

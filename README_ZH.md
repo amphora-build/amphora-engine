@@ -10,7 +10,7 @@
 [Amphora](https://github.com/amphora-build/amphora) 自包含 Windows 游戏运行时的纯 **Nix Flake** 构建工厂：
 
 - **Android ARM64（Bionic，API 30）**：Valve Proton 11 Wine（`aarch64` Bionic + `arm64ec`/`i386` PE，源码在 [`amphora-build/proton-wine`](https://github.com/amphora-build/proton-wine)）、FEX-Emu、DXVK、vkd3d-proton、Mesa Turnip + Vulkan Wrapper（非 Adreno）、Mesa WGL/Zink OpenGL、Fossilize、GStreamer/FFmpeg、GnuTLS 与静态 CJK 字体，打成一个确定性 `.tar.xz`。
-- **Apple Silicon macOS（26/27+）**：上游 Wine 12、FEX、KosmicKrisp、DXMT、Mullion、Fossilize，以及冻结维护的 `amphora-mac` 验证 CLI。
+- **Apple Silicon macOS（26/27+）**：上游 Wine 12、FEX、KosmicKrisp、DXMT、Mullion 与 Fossilize。
 
 设计决策与真机证据见 [`amphora-build/amphora`](https://github.com/amphora-build/amphora)（`docs/research/12-REWRITE-DESIGN.md`、`docs/TRACKING.md`）。BuildStream 时代最后一版归档在 tag [`archive/buildstream-last-m3.35`](https://github.com/amphora-build/amphora-engine/tree/archive/buildstream-last-m3.35)；配套仓库 [`buildstream-sdk`](https://github.com/amphora-build/buildstream-sdk)（BuildStream 时代归档）与 [`panvk-bionic`](https://github.com/amphora-build/panvk-bionic)（Mali 实验性 HAL）均非当前生产依赖（非 Adreno 设备现行方案为 [`wrapper-bionic`](https://github.com/amphora-build/wrapper-bionic)）。
 
@@ -27,7 +27,7 @@
 | `ci/nix/` | 宿主/CI 工具：runner 路由、R2 推送与裁剪、`diff-runtime.py` 结构等价门禁 |
 | `ci/open-recipe-pr.py` | Release 发布后把 `recipe.json` 更新直推 `amphora-build/amphora` `main` |
 
-主要 flake 输出：`x86_64-linux` 上的 `.#android-runtime`（及 `android-wine`、`android-fex`、`android-turnip`、`android-wrapper`、`android-mesa-wgl`、`android-fossilize`、`android-lavapipe`）；`aarch64-darwin` 上的 `.#macos-runtime` 与 `.#amphora-mac`。
+主要 flake 输出：`x86_64-linux` 上的 `.#android-runtime`（及 `android-wine`、`android-fex`、`android-turnip`、`android-wrapper`、`android-mesa-wgl`、`android-fossilize`、`android-lavapipe`）；`aarch64-darwin` 上的 `.#macos-runtime`。
 
 ## 产物与不变量
 
