@@ -12,7 +12,7 @@ Pure **Nix Flake** build factory for [Amphora](https://github.com/amphora-build/
 - **Android ARM64 (Bionic, API 30)**: Valve Proton 11 Wine (`aarch64` Bionic + `arm64ec`/`i386` PE, source in [`amphora-build/proton-wine`](https://github.com/amphora-build/proton-wine)), FEX-Emu, DXVK, vkd3d-proton, Mesa Turnip + Vulkan Wrapper (non-Adreno), Mesa WGL/Zink OpenGL, Fossilize, GStreamer/FFmpeg, GnuTLS and static CJK fonts, packed into one deterministic `.tar.xz`.
 - **Apple Silicon macOS (26/27+)**: upstream Wine 12, FEX, KosmicKrisp, DXMT, Mullion, Fossilize, plus the frozen `amphora-mac` validation CLI.
 
-Design decisions and device evidence live in [`amphora-build/amphora`](https://github.com/amphora-build/amphora) (`docs/research/12-REWRITE-DESIGN.md`, `docs/TRACKING.md`). The last BuildStream-era tree is archived at tag [`archive/buildstream-last-m3.35`](https://github.com/amphora-build/amphora-engine/tree/archive/buildstream-last-m3.35).
+Design decisions and device evidence live in [`amphora-build/amphora`](https://github.com/amphora-build/amphora) (`docs/research/12-REWRITE-DESIGN.md`, `docs/TRACKING.md`). The last BuildStream-era tree is archived at tag [`archive/buildstream-last-m3.35`](https://github.com/amphora-build/amphora-engine/tree/archive/buildstream-last-m3.35); companion repos [`buildstream-sdk`](https://github.com/amphora-build/buildstream-sdk) (BuildStream-era archive) and [`panvk-bionic`](https://github.com/amphora-build/panvk-bionic) (experimental Mali HAL) are not current production dependencies (non-Adreno devices use [`wrapper-bionic`](https://github.com/amphora-build/wrapper-bionic)).
 
 ---
 
